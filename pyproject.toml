@@ -5,6 +5,7 @@ members = ["packages/*"]
 dev = ["mypy>=1.16", "scipy-stubs>=1.15"]
 geo = [
     "geopandas>=1.1",
+    "netcdf4>=1.7",
     "pyogrio>=0.10",
     "shapely>=2.1",
 ]

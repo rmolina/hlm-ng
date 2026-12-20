@@ -12,22 +12,7 @@ import geopandas as gpd
 
 from hlm_ng import Geometry
 from hlm_ng.network import Link, LinkId, Network
-
-
-def _layer(frame: gpd.GeoDataFrame, key: str, kind: str) -> gpd.GeoDataFrame:
-    if frame.empty or frame[key].isna().any():
-        raise ValueError(f"Missing {key} values")
-    if (
-        frame.crs is None
-        or not frame.crs.is_projected
-        or frame.geometry.is_empty.any()
-        or not frame.geometry.is_valid.all()
-        or not frame.geom_type.isin([kind, "Multi" + kind]).all()
-    ):
-        raise ValueError(f"Expected valid, projected {kind} geometries for {key}")
-    if not frame[key].is_unique:
-        raise ValueError(f"Duplicate {key} values")
-    return frame.set_index(key).sort_index()
+from tools._spatial import indexed_layer
 
 
 def _downstream(value: object) -> LinkId | None:
@@ -63,9 +48,9 @@ class Domain:
         links: gpd.GeoDataFrame,
         divides: gpd.GeoDataFrame,
     ) -> "Domain":
-        hills = _layer(hillslopes, "link_id", "Polygon")
-        lines = _layer(links, "link_id", "LineString")
-        fabric = _layer(divides, "divide_id", "Polygon")
+        hills = indexed_layer(hillslopes, "link_id", "Polygon")
+        lines = indexed_layer(links, "link_id", "LineString")
+        fabric = indexed_layer(divides, "divide_id", "Polygon")
         if not hills.crs == lines.crs == fabric.crs:
             raise ValueError("Use the same projected CRS for all layers")
         if not hills.index.equals(lines.index):
