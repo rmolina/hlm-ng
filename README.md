@@ -11,6 +11,7 @@ single network per NextGen divide.
 | --- | --- |
 | [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units, networks, channel routing and time integration |
 | [packages/hlm-models](packages/hlm-models/src/hlm_models/) | Model 252 and Model 400 formulations that use the framework |
+| [tools](tools/README.md) | Optional GeoPackage preparation and continuous or per-divide network export |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
 | [examples/clear-creek](examples/clear-creek/) | Plan for the later NGIAB demonstration |
