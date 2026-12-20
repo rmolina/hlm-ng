@@ -4,7 +4,8 @@ This Python 3.11 workspace separates the reusable software from the Clear
 Creek research runs. A simulation advances Model 252 or Model 400 on a
 single-outlet network to an externally requested time. It returns the
 water volume exported over the interval and the final state of every
-link. A future BMI adapter will connect this interface to NextGen.
+link. The [BMI adapter](packages/hlm-ng/src/hlm_ng/bmi.py) exposes a
+single network per NextGen divide.
 
 | Path | Purpose |
 | --- | --- |
@@ -87,6 +88,103 @@ takes adaptive steps, passing its cumulative exported volume to the
 next link through continuous interpolation. The current implementation
 assumes immutable dataclass records and nonnegative land stores expressed
 as depths in metres. It tracks channel volume separately in cubic metres.
+
+## Drive a divide through BMI
+
+Save the following as `divide.json`. The network lists the outlet first.
+The two hillslopes cover 250,000 m² and the hydrofabric divide covers
+260,000 m². The adapter uses the latter to report runoff depth.
+
+```json
+{
+  "divide_id": "cat-1",
+  "divide_area_m2": 260000,
+  "timestep_s": 3600,
+  "network": {
+    "links": [
+      {"id": 30, "downstream": null, "area_m2": 50000, "length_m": 120, "bypass": true},
+      {"id": 10, "downstream": 30, "area_m2": 200000, "length_m": 300}
+    ]
+  }
+}
+```
+
+Run a single hour with rain on the tributary and uniform PET.
+
+```python
+import numpy as np
+from hlm_models.model252 import BmiHlm252
+
+bmi = BmiHlm252()
+bmi.initialize("divide.json")
+print(bmi.link_ids)  # (30, 10)
+bmi.set_value("grid_rain_rate", np.array([0.0, 1e-6]))
+bmi.set_value("water_potential_evaporation_flux", np.array([1e-8]))
+bmi.update()
+depth = bmi.get_value_ptr("land_surface_water__runoff_depth")[0]
+print(depth, depth * 260000)  # runoff depth in m and exported volume in m³
+bmi.finalize()
+```
+
+For NextGen, set the `bmi_python` module's `python_type` to
+`hlm_models.model252.BmiHlm252`, `init_config` to a per-divide path such
+as `./config/hlm/{{id}}.json` and `main_output_variable` to
+`land_surface_water__runoff_depth`. Supply the following through the
+realization's forcing provider or preceding BMI modules.
+
+| BMI input | Default grid | Units |
+| --- | --- | --- |
+| `grid_rain_rate` | 1, one point per hillslope | m/s |
+| `water_potential_evaporation_flux` | 0, one scalar per divide | m/s |
+| `temperature` (Model 400 only) | 1 | °C |
+| `frozen_ground` (Model 400 only) | 1 | 0 or 1 |
+
+All arrays are one-dimensional `float64` buffers. Supply every input before
+the first update. The driver replaces the forcing values as time advances.
+`update_until` holds them constant through whole timesteps and leaves the
+last interval's runoff in the output buffer. Time starts at zero seconds.
+Match `timestep_s` (default 3600) to the realization.
+
+### Configure the network and initial conditions
+
+- Use the order of `network.links` for every hillslope array. Supply optional
+  `x` and `y` on every link to enable point coordinate queries. The driver
+  and provider must agree on link order and the coordinate system.
+- Set `forcing_grids` by model field name to change spatial resolution.
+  For example, `"forcing_grids": {"potential_et": "hillslope"}` requires
+  one PET rate per link. The other choice is `"divide"`.
+- Set `parameters` for land coefficients and `routing` for the power law.
+  Both apply across the divide. Model 252 has defaults. For
+  `hlm_models.model400.BmiHlm400` supply all eight land coefficients.
+- Set `initial_states` to a shared record such as `{"pond": 0.002}`, or
+  provide one row per link, in any order. For example, the following
+  array initializes channel storage on the tributary only.
+
+```json
+[
+  {"id": 10, "states": {"pond": 0.002}, "channel_m3": 0.4},
+  {"id": 30, "states": {"topsoil": 0.03}}
+]
+```
+
+Each of `network`, `parameters`, `routing` and `initial_states` accepts
+inline JSON or a path to a JSON file relative to the configuration file.
+Omitted stores in Models 252 and 400 start dry. The caller aligns the
+initial conditions with the first forcing interval.
+
+Before the first successful update, BMI clients can also set coefficients
+and initial stores by field name, including `channel_volume` in m³. These
+arrays remain readable after each update. The single advertised output is
+the divide runoff depth.
+
+### Bind another formulation
+
+Subclass `hlm_ng.bmi.BmiHlm[Parameters, States, Forcings]` and assign the
+equation class to `model`. The adapter reads units from the model. Each
+forcing defaults to its field name on the hillslope grid. Override individual
+names and grids with the `inputs` mapping, as in
+[Model 252](packages/hlm-models/src/hlm_models/model252.py).
+The [one-store test](tests/test_model.py) demonstrates the default binding.
 
 ## Evaluate one hillslope
 
@@ -285,9 +383,3 @@ temperature difference.
 These annotations describe ordinary numerical values. They perform no
 conversion or dimensional checks on arithmetic. The model reports its
 internal units independently of any BMI variable names or grids.
-
-## Implementation order
-
-1. Extend numerical comparisons to longer Clear Creek runs.
-2. Add the BMI adapter and the Clear Creek demonstration.
-3. Benchmark optimizations behind the same simulation interface.
