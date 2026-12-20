@@ -5,6 +5,7 @@ from graphlib import CycleError
 
 from hlm_ng import Geometry
 from hlm_ng.network import Link, LinkId, Network
+from hlm_ng.routing import Bypass, Channel, PowerLawRouting
 
 
 def link(
@@ -68,3 +69,69 @@ class NetworkTests(unittest.TestCase):
     def test_bypass_cannot_feed_a_stored_channel(self) -> None:
         with self.assertRaisesRegex(ValueError, "Bypass.*continue"):
             Network([link(1, 2, bypass=True), link(2, None)])
+
+
+class NetworkRoutingTests(unittest.TestCase):
+    def test_mixed_tree_balance(self) -> None:
+        # One routed tributary and an upstream bypass meet at the outlet.
+        network = Network(
+            [
+                link("out", None, 50, bypass=True),
+                link("head", "branch", 80),
+                link("branch", "out", 20),
+                link("pass", "out", 100, bypass=True),
+            ]
+        )
+        channels = network.channels(PowerLawRouting(v_0=1, lambda_1=0, lambda_2=0))
+        branch = channels["branch"]
+        assert isinstance(branch, Channel)
+        self.assertEqual(branch.drainage_area_m2, 100)
+        self.assertEqual(branch.geometry.area_m2, 20)
+        self.assertIsInstance(channels["out"], Bypass)
+
+        discharge: dict[LinkId, float] = {}
+        storage_rate = 0.0
+        volumes: dict[LinkId, float] = {"head": 2.0, "branch": 5.0}
+        for key in network.order:
+            incoming = sum(discharge[parent] for parent in network.upstream[key])
+            rates = channels[key].rates(
+                volumes.get(key, 0.0), runoff=0.001, upstream=incoming
+            )
+            discharge[key] = rates.discharge
+            storage_rate += rates.storage_rate
+        self.assertAlmostEqual(discharge[network.outlet], 0.5 + 0.1 + 0.05)
+        self.assertAlmostEqual(
+            storage_rate + discharge[network.outlet], 0.001 * network.area_m2
+        )
+
+    def test_bypass_volumes_at_a_confluence(self) -> None:
+        network = Network(
+            [
+                link(1, 3, 50, bypass=True),
+                link(2, 3, 20, bypass=True),
+                link(3, 4, 100, bypass=True),
+                link(4, None, 10, bypass=True),
+            ]
+        )
+        channels = network.channels(PowerLawRouting())
+        exports: dict[LinkId, float] = {}
+        for key in network.order:
+            channel = channels[key]
+            assert isinstance(channel, Bypass)
+            incoming = sum(exports[parent] for parent in network.upstream[key])
+            exports[key] = channel.export_volume(
+                runoff_depth=0.002, upstream_volume=incoming
+            )
+        self.assertAlmostEqual(exports[network.outlet], 0.002 * network.area_m2)
+
+    def test_bypass_rejects_stored_water_or_invalid_inputs(self) -> None:
+        bypass = Bypass(geometry=Geometry(area_m2=20, length_m=5))
+        with self.assertRaisesRegex(ValueError, "storage"):
+            bypass.rates(1, runoff=0)
+        for bad in (float("nan"), float("inf"), -1.0):
+            with self.assertRaises(ValueError):
+                bypass.export_volume(runoff_depth=bad)
+            with self.assertRaises(ValueError):
+                bypass.export_volume(runoff_depth=0.1, upstream_volume=bad)
+            with self.assertRaises(ValueError):
+                bypass.rates(0, runoff=0, upstream=bad)

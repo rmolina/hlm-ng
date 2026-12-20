@@ -1,6 +1,6 @@
 [project]
 name = "hlm-ng"
-version = "0.1.0.dev3"
+version = "0.1.0.dev4"
 description = "Shared framework for hillslope–link models"
 requires-python = ">=3.11"
 

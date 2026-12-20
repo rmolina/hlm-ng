@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import TypeAlias
 
 from .model import Geometry
+from .routing import Bypass, Channel, Routing
 from .units import Area
 
 LinkId: TypeAlias = int | str
@@ -99,3 +100,16 @@ class Network:
     def area_m2(self) -> Area:
         """Total area of the hillslopes in this network."""
         return self.drainage_area_m2[self.outlet]
+
+    def channels(self, routing: Routing) -> dict[LinkId, Channel | Bypass]:
+        """Prepare a storage law only where the network routes internally."""
+        return {
+            key: Bypass(geometry=link.geometry)
+            if link.bypass
+            else Channel(
+                geometry=link.geometry,
+                drainage_area_m2=self.drainage_area_m2[key],
+                routing=routing,
+            )
+            for key, link in self.links.items()
+        }

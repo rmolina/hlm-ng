@@ -9,6 +9,7 @@ from typing import TypeAlias
 from .model import Geometry
 from .units import (
     Area,
+    Depth,
     DepthRate,
     Dimensionless,
     Discharge,
@@ -70,6 +71,43 @@ class ChannelRates:
     storage_rate: Discharge
 
 
+def _inflow(geometry: Geometry, runoff: DepthRate, upstream: Discharge) -> Discharge:
+    if not isfinite(runoff) or not isfinite(upstream) or min(runoff, upstream) < 0:
+        raise ValueError("Runoff and upstream flow must be finite and nonnegative")
+    return upstream + runoff * geometry.area_m2
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Bypass:
+    """Pass local and upstream water through a link without channel storage."""
+
+    geometry: Geometry
+
+    def rates(
+        self, volume: Volume, *, runoff: DepthRate, upstream: Discharge = 0.0
+    ) -> ChannelRates:
+        """Use the same inputs as Channel while requiring zero stored water."""
+        if volume != 0.0:
+            raise ValueError("A bypass cannot hold channel storage")
+        return ChannelRates(
+            discharge=_inflow(self.geometry, runoff, upstream), storage_rate=0.0
+        )
+
+    def export_volume(
+        self, *, runoff_depth: Depth, upstream_volume: Volume = 0.0
+    ) -> Volume:
+        """Combine integrated local depth and upstream exports for one interval."""
+        if (
+            not isfinite(runoff_depth)
+            or not isfinite(upstream_volume)
+            or min(runoff_depth, upstream_volume) < 0
+        ):
+            raise ValueError(
+                "Runoff depth and upstream volume must be finite and nonnegative"
+            )
+        return upstream_volume + runoff_depth * self.geometry.area_m2
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Channel:
     """One routed link. The caller owns the evolving channel volume."""
@@ -109,8 +147,6 @@ class Channel:
         self, volume: Volume, *, runoff: DepthRate, upstream: Discharge = 0.0
     ) -> ChannelRates:
         """Combine local runoff in m/s with total upstream discharge in m³/s."""
-        if not isfinite(runoff) or not isfinite(upstream) or min(runoff, upstream) < 0:
-            raise ValueError("Runoff and upstream flow must be finite and nonnegative")
-        lateral = runoff * self.geometry.area_m2
+        inflow = _inflow(self.geometry, runoff, upstream)
         q = self.discharge(volume)
-        return ChannelRates(discharge=q, storage_rate=upstream + lateral - q)
+        return ChannelRates(discharge=q, storage_rate=inflow - q)
