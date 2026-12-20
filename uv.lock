@@ -92,7 +92,7 @@ requires-dist = [{ name = "hlm-ng", editable = "packages/hlm-ng" }]
 
 [[package]]
 name = "hlm-ng"
-version = "0.1.0.dev2"
+version = "0.1.0.dev3"
 source = { editable = "packages/hlm-ng" }
 
 [[package]]

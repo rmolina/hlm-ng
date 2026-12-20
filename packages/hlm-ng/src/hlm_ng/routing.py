@@ -7,7 +7,15 @@ from math import isfinite
 from typing import TypeAlias
 
 from .model import Geometry
-from .units import Area, DepthRate, Discharge, Volume, _field_units
+from .units import (
+    Area,
+    DepthRate,
+    Dimensionless,
+    Discharge,
+    Velocity,
+    Volume,
+    _field_units,
+)
 
 Outflow: TypeAlias = Callable[[Volume], Discharge]
 
@@ -23,6 +31,35 @@ class Routing(ABC):
     def units(cls) -> dict[str, str]:
         """Read the parameters of a dataclass routing law."""
         return {name: unit.symbol for name, unit in _field_units(cls).items()}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PowerLawRouting(Routing):
+    """HLM storage–discharge law with the Clear Creek reference coefficients.
+
+    v_0 is the velocity at 1 m³/s and 1 km². The two exponents describe
+    the dependence of velocity on discharge and contributing area.
+    """
+
+    v_0: Velocity = 0.33
+    lambda_1: Dimensionless = 0.2
+    lambda_2: Dimensionless = -0.1
+
+    def __post_init__(self) -> None:
+        for value in (self.v_0, self.lambda_1, self.lambda_2):
+            if isinstance(value, bool) or not isfinite(value):
+                raise ValueError("Routing coefficients must be finite numbers")
+        if self.v_0 <= 0:
+            raise ValueError("v_0 must be positive")
+        if not 0 <= self.lambda_1 < 1:
+            raise ValueError("Expected 0 <= lambda_1 < 1")
+
+    def prepare(self, geometry: Geometry, *, drainage_area_m2: Area) -> Outflow:
+        """Compute the link coefficients once, outside the integration loop."""
+        area_km2 = drainage_area_m2 / 1e6
+        factor = self.v_0 * area_km2**self.lambda_2 / geometry.length_m
+        power = 1.0 / (1.0 - self.lambda_1)
+        return lambda volume: (factor * volume) ** power
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
