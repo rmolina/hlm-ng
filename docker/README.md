@@ -18,8 +18,9 @@ docker build --platform linux/amd64 -f docker/Dockerfile -t "$image" .
 The [Dockerfile](Dockerfile) builds both Python packages, verifies the
 input archives, installs NOAA's forcing engine and compiles patched PET.
 The build finishes by running the checks below without network access.
-The tested image occupies about 4.1 GB, including 3.3 GB shared with
-NGIAB. Docker also uses space for intermediate build layers.
+The tested image occupies 3.44 GB, including 3.27 GB shared with NGIAB.
+The build cache requires additional space because the builder installs
+the full pinned NOAA environment before selecting the runtime files.
 
 ## Check the installation
 
@@ -71,12 +72,21 @@ flows per reach in `troute/`.
 - The [PET build](../examples/clear-creek/pet/README.md) replaces the target
   of NGIAB's `libpetbmi.so` link with NOAA revision `6c410f2` and the
   wind-height correction. The runtime test exercises this same library.
-- A separate Python environment in `/opt/noaa` runs the [NOAA engine](../examples/clear-creek/noaa/README.md).
-  One process interpolates rainfall for all 1,653 hillslopes. Each divide
-  receives its own rates through a Unix socket inside the container.
+- The [NOAA engine](../examples/clear-creek/noaa/README.md) runs in a
+  separate process using NGIAB's Python, NumPy, pandas, SciPy and netCDF4.
+  It interpolates rainfall for all 1,653 hillslopes. Each divide receives
+  its own rates through a Unix socket inside the container.
 - The [entrypoint](entrypoint.sh) launches the example directly. The
   [host-based workflow](../examples/clear-creek/README.md#run-from-the-archived-inputs)
   uses the same rainfall and NextGen scripts with a local NOAA installation.
+
+The [runtime selection script](noaa-runtime.sh) copies the NOAA source,
+ESMF, MPI and extra Python dependencies into `/opt/noaa`. Only the forcing
+process sees those additions, including the older `python-dateutil` required
+by the AWS clients. NGIAB's own packages stay unchanged. The selection
+targets this single-process, CPU-only example with local NetCDF inputs.
+When changing the base image or NOAA package versions, recheck the
+dependency list and repeat the week before comparing discharge.
 
 The [input sources and terms](../examples/clear-creek/data/README.md#sources-and-changes)
 also apply to the bundled example, including the noncommercial terms for

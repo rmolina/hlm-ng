@@ -1,11 +1,15 @@
 # NOAA rainfall for Clear Creek
 
 The [Clear Creek example](../README.md) runs one NOAA NextGen Forcings
-Engine on the host. It reads the archived AORC grids and interpolates
+Engine. It reads the archived AORC grids and interpolates
 precipitation to the centers of 38,242 mesh triangles. The example
 weights the triangles by area within each hillslope and converts mm/s to
-m/s. All 34 divides share one hourly field. The NOAA environment belongs
-to this example and remains separate from NGIAB and the HLM packages.
+m/s. All 34 divides share one hourly field.
+
+The [Docker image](../../../docker/README.md) runs NOAA using NGIAB's
+Python with extra dependencies private to the forcing process. If you use
+that image, skip the host installation below. The host launcher uses a
+separate NOAA environment alongside an existing NGIAB image.
 
 ## Install on Linux x86-64
 
