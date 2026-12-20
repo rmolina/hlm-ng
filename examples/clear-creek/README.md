@@ -113,8 +113,9 @@ values over the 168 hourly intervals in `gages.csv`.
 | Oxford | 1.28831 | 13.78551 | 15 July 2021, 14:00 |
 | Coralville | 1.99228 | 15.51306 | 15 July 2021, 18:00 |
 
-Compare values at the precision shown. Small floating-point differences
-can occur between runs. If the peaks differ, check that `pet-mode.txt`
+Compare values at the precision shown. Repeated t-route runs with identical
+inflows and restart files differed by up to 1.17 × 10⁻⁷ m³/s in our tests.
+Both peak magnitudes and times agreed. If the peaks differ, check that `pet-mode.txt`
 contains `patched` and that you used the unedited inputs.
 
 The `troute/` NetCDF file contains 168 hours of discharge for all 34
