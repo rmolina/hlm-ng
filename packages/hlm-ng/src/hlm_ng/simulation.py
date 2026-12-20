@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Generic, TypeVar, get_type_hints
 
 from ._solver import LinkResult, solve_link
-from .model import HlmModel
+from .model import HillslopeModel
 from .network import LinkId, Network
 from .routing import PowerLawRouting, Routing
 from .units import Area, Depth, Discharge, Duration, Volume
@@ -56,13 +56,13 @@ class StepResult(Generic[S]):
         return self.export_m3 / area_m2
 
 
-class Simulation(Generic[P, S, F]):
-    """An independent network with one externally controlled clock."""
+class Hlm(Generic[P, S, F]):
+    """Integrate a hillslope formulation and route runoff through one network."""
 
     def __init__(
         self,
         *,
-        model: type[HlmModel[P, S, F]],
+        model: type[HillslopeModel[P, S, F]],
         network: Network,
         parameters: P | Mapping[LinkId, P],
         states: S | Mapping[LinkId, S],

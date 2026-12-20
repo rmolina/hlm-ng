@@ -9,9 +9,9 @@ from typing import Any
 import numpy as np
 from bmipy import Bmi
 
-from hlm_models.model252 import BmiHlm252, Forcings, Hlm252, Parameters, States
+from hlm_models.model252 import BmiHlm252, Forcings, Model252, Parameters, States
 from hlm_models.model400 import BmiHlm400
-from hlm_ng import Geometry, Simulation
+from hlm_ng import Geometry, Hlm
 from hlm_ng.network import Link, Network
 from hlm_ng.routing import PowerLawRouting
 
@@ -51,6 +51,7 @@ class BmiTests(unittest.TestCase):
         self.initialize()
         b = self.bmi
         self.assertIsInstance(b, Bmi)
+        self.assertEqual(b.get_component_name(), "Model252")
         self.assertEqual(b.divide_id, "cat-1")
         self.assertEqual(b.link_ids, ("out", 7))
         self.assertEqual(b.get_input_var_names(), (RAIN, PET))
@@ -123,8 +124,8 @@ class BmiTests(unittest.TestCase):
                 ),
             ]
         )
-        sim = Simulation(
-            model=Hlm252,
+        sim = Hlm(
+            model=Model252,
             network=network,
             parameters=Parameters(k_i_factor=0.03, v_h=0.04),
             states={"out": States(topsoil=0.03), 7: States(pond=0.003)},
@@ -268,6 +269,7 @@ class BmiTests(unittest.TestCase):
         b = BmiHlm400()
         self.addCleanup(b.finalize)
         b.initialize(str(self.path))
+        self.assertEqual(b.get_component_name(), "Model400")
         self.assertEqual(
             b.get_input_var_names(), (RAIN, PET, "temperature", "frozen_ground")
         )

@@ -41,8 +41,11 @@ class Rates(Generic[S]):
     actual_et: DepthRate
 
 
-class HlmModel(ABC, Generic[P, S, F]):
-    """Model authors supply parameters, a storage record and forcing values."""
+class HillslopeModel(ABC, Generic[P, S, F]):
+    """Define the water balance of one hillslope.
+
+    Hlm handles time integration and routing through the network.
+    """
 
     @classmethod
     def units(cls) -> dict[str, dict[str, str]]:

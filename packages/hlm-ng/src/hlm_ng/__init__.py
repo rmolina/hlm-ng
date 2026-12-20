@@ -1,6 +1,6 @@
 """Shared interfaces and numerical methods for hillslope–link models."""
 
-from .model import Geometry, HlmModel, Rates
-from .simulation import Simulation, StepResult
+from .model import Geometry, HillslopeModel, Rates
+from .simulation import Hlm, StepResult
 
-__all__ = ["Geometry", "HlmModel", "Rates", "Simulation", "StepResult"]
+__all__ = ["Geometry", "HillslopeModel", "Rates", "Hlm", "StepResult"]

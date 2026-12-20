@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.integrate import solve_ivp
 
-from .model import HlmModel
+from .model import HillslopeModel
 from .routing import Bypass, Channel
 from .units import Duration, Volume
 
@@ -29,7 +29,7 @@ class LinkResult(Generic[S]):
 
 
 def solve_link(
-    model: type[HlmModel[P, S, F]],
+    model: type[HillslopeModel[P, S, F]],
     names: tuple[str, ...],
     states: S,
     params: P,

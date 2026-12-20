@@ -16,10 +16,11 @@ single network per NextGen divide.
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
 | [examples/clear-creek](examples/clear-creek/README.md) | One week of Model 252 in NGIAB with bundled data and initial states, live NOAA forcing and t-route |
 
-The dependency runs from `hlm_models` to `hlm_ng`. A third-party author
-should be able to install the framework alone and implement a model in a
-separate package. Keep the existing research implementation independent
-so it can serve as a numerical reference.
+`Model252` and `Model400` each implement `HillslopeModel`, the water balance
+of one hillslope. Pass either class to `Hlm` to simulate a network. For BMI,
+`BmiHlm252` and `BmiHlm400` bind those same equations to the shared `BmiHlm`
+adapter. Model authors can install `hlm-ng` alone and supply their own
+formulations in a separate package.
 
 ## Development
 
@@ -48,14 +49,14 @@ For the smallest possible divide, use a single link and leave its channel
 routing to the receiving model.
 
 ```python
-from hlm_models.model252 import Forcings, Hlm252, Parameters, States
-from hlm_ng import Geometry, Simulation
+from hlm_models.model252 import Forcings, Model252, Parameters, States
+from hlm_ng import Geometry, Hlm
 from hlm_ng.network import Link, Network
 
 geometry = Geometry(area_m2=200_000, length_m=320)
 link = Link(id=1, downstream=None, geometry=geometry, bypass=True)
-sim = Simulation(
-    model=Hlm252,
+sim = Hlm(
+    model=Model252,
     network=Network([link]),
     parameters=Parameters(),
     states=States(),
@@ -192,10 +193,10 @@ The [one-store test](tests/test_model.py) demonstrates the default binding.
 After syncing the workspace, run this example with `.venv/bin/python`.
 
 ```python
-from hlm_models.model252 import Forcings, Hlm252, Parameters, States
+from hlm_models.model252 import Forcings, Model252, Parameters, States
 from hlm_ng import Geometry
 
-rates = Hlm252.equations(
+rates = Model252.equations(
     states=States(pond=0.002, topsoil=0.065, subsurface=0.12),
     params=Parameters(),
     forcings=Forcings(precipitation=1e-6, potential_et=2e-7),
@@ -205,7 +206,7 @@ print(rates.runoff)  # 6.8085e-08 m/s, before channel routing
 ```
 
 Each formulation defines its own `Parameters`, `States` and `Forcings` records
-and implements `HlmModel.equations`. The caller supplies one set of values
+and implements `HillslopeModel.equations`. The caller supplies one set of values
 per hillslope and can reuse a parameter or forcing record across a divide.
 The [one-store example](tests/test_model.py) uses the framework alone.
 
@@ -357,9 +358,9 @@ Call `units()` on a model class without constructing inputs or evaluating
 its equations. The returned dictionary groups fields by their role.
 
 ```python
-from hlm_models.model252 import Hlm252
+from hlm_models.model252 import Model252
 
-units = Hlm252.units()
+units = Model252.units()
 print(units["states"]["pond"])  # m
 print(units["derivatives"]["pond"])  # m s-1
 print(units["forcings"]["precipitation"])  # m s-1

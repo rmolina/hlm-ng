@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated
 
-from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm
 from hlm_ng.units import Depth, DepthRate, Frequency, Units
 
@@ -28,7 +28,7 @@ class Forcings:
     rain: DepthRate
 
 
-class Reservoir(HlmModel[Parameters, Bucket, Forcings]):
+class Reservoir(HillslopeModel[Parameters, Bucket, Forcings]):
     @staticmethod
     def equations(
         states: Bucket, params: Parameters, forcings: Forcings, geometry: Geometry
@@ -95,7 +95,7 @@ class ModelTests(unittest.TestCase):
         class Incomplete:
             water: Annotated[float, Units("mm")]
 
-        class Model(HlmModel[Parameters, Incomplete, Forcings]):
+        class Model(HillslopeModel[Parameters, Incomplete, Forcings]):
             @staticmethod
             def equations(
                 states: Incomplete,

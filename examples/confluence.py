@@ -1,7 +1,7 @@
 """Two hours of rainfall followed by recession at a three-link confluence."""
 
-from hlm_models.model252 import Forcings, Hlm252, Parameters, States
-from hlm_ng import Geometry, Simulation
+from hlm_models.model252 import Forcings, Model252, Parameters, States
+from hlm_ng import Geometry, Hlm
 from hlm_ng.network import Link, LinkId, Network
 
 
@@ -15,9 +15,7 @@ def main() -> None:
             Link(id=30, downstream=None, geometry=outlet, bypass=True),
         ]
     )
-    sim = Simulation(
-        model=Hlm252, network=network, parameters=Parameters(), states=States()
-    )
+    sim = Hlm(model=Model252, network=network, parameters=Parameters(), states=States())
 
     # The storm wets only one tributary. PET is uniform throughout the domain.
     dry = Forcings(precipitation=0, potential_et=1e-8)

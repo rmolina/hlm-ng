@@ -3,8 +3,8 @@
 import unittest
 from math import inf, nan
 
-from hlm_models.model252 import Forcings, Hlm252, Parameters, States
-from hlm_ng import Geometry, Rates, Simulation
+from hlm_models.model252 import Forcings, Model252, Parameters, States
+from hlm_ng import Geometry, Rates, Hlm
 from hlm_ng.network import Link, LinkId, Network
 
 DRY = Forcings(precipitation=0, potential_et=1e-8)
@@ -30,7 +30,7 @@ def confluence(bypass: bool = False) -> Network:
     )
 
 
-class SimulationTests(unittest.TestCase):
+class HlmTests(unittest.TestCase):
     def test_dry_start_with_depletion_below_a_confluence(self) -> None:
         # Clear Creek, 1 June 2020. Keep both parent trajectories because
         # the channel also affects RK45 step selection on the drying link.
@@ -68,8 +68,8 @@ class SimulationTests(unittest.TestCase):
                 for k, to, area, length, _ in records
             ]
         )
-        sim = Simulation(
-            model=Hlm252, network=network, parameters=Parameters(), states=States()
+        sim = Hlm(
+            model=Model252, network=network, parameters=Parameters(), states=States()
         )
         pet = (
             3.8137072133004385e-8,
@@ -110,8 +110,11 @@ class SimulationTests(unittest.TestCase):
             (True, [186.650939244, 743.877749415, 1064.83237762, 864.700032452]),
         ):
             network = confluence(bypass)
-            sim = Simulation(
-                model=Hlm252, network=network, parameters=Parameters(), states=States()
+            sim = Hlm(
+                model=Model252,
+                network=network,
+                parameters=Parameters(),
+                states=States(),
             )
             for hour, reference in enumerate(expected):
                 with self.subTest(hour=hour, bypass=bypass):
@@ -153,13 +156,11 @@ class SimulationTests(unittest.TestCase):
             2: Parameters(),
             3: Parameters(),
         }
-        sim = Simulation(
-            model=Hlm252, network=network, parameters=params, states=States()
-        )
+        sim = Hlm(model=Model252, network=network, parameters=params, states=States())
         first = sim.advance(forcings=STORM, duration=1800)
         later = sim.advance(forcings=DRY, duration=600)
-        restarted = Simulation(
-            model=Hlm252,
+        restarted = Hlm(
+            model=Model252,
             network=Network(reversed(tuple(network.links.values()))),
             parameters=params,
             states=first.states,
@@ -173,7 +174,7 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(sim.time_s, 2400)
 
     def test_failure_after_headwater_leaves_time_and_states_intact(self) -> None:
-        class FailingModel(Hlm252):
+        class FailingModel(Model252):
             @staticmethod
             def equations(
                 states: States,
@@ -183,9 +184,9 @@ class SimulationTests(unittest.TestCase):
             ) -> Rates[States]:
                 if geometry.length_m == 320 and forcings.precipitation:
                     raise RuntimeError("outlet failure")
-                return Hlm252.equations(states, params, forcings, geometry)
+                return Model252.equations(states, params, forcings, geometry)
 
-        sim = Simulation(
+        sim = Hlm(
             model=FailingModel,
             network=confluence(),
             parameters=Parameters(),
@@ -202,15 +203,15 @@ class SimulationTests(unittest.TestCase):
     def test_invalid_inputs(self) -> None:
         network = confluence(True)
         with self.assertRaises(ValueError):
-            Simulation(
-                model=Hlm252,
+            Hlm(
+                model=Model252,
                 network=network,
                 parameters=Parameters(),
                 states=States(),
                 channel_volumes={1: 0, 2: 0, 3: 1},
             )
-        sim = Simulation(
-            model=Hlm252, network=network, parameters=Parameters(), states=States()
+        sim = Hlm(
+            model=Model252, network=network, parameters=Parameters(), states=States()
         )
         for duration in (0, -1, inf, nan):
             with self.assertRaises(ValueError):
@@ -228,8 +229,8 @@ class SimulationTests(unittest.TestCase):
             geometry=Geometry(area_m2=64210.73681246716, length_m=186.50198979553977),
             bypass=True,
         )
-        sim = Simulation(
-            model=Hlm252,
+        sim = Hlm(
+            model=Model252,
             network=Network([link]),
             parameters=Parameters(),
             states=States(
@@ -248,8 +249,8 @@ class SimulationTests(unittest.TestCase):
         )
 
     def test_depletion(self) -> None:
-        sim = Simulation(
-            model=Hlm252,
+        sim = Hlm(
+            model=Model252,
             network=confluence(),
             parameters=Parameters(),
             states=States(pond=1e-7),

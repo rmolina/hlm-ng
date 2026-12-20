@@ -2,7 +2,7 @@ import unittest
 from dataclasses import astuple
 from math import fsum, inf, nan
 
-from hlm_models.model252 import Forcings, Hlm252, Parameters, States
+from hlm_models.model252 import Forcings, Model252, Parameters, States
 from hlm_ng import Geometry
 
 GEOMETRY = Geometry(area_m2=200_000, length_m=320)
@@ -12,7 +12,7 @@ class Model252Tests(unittest.TestCase):
     def test_clear_creek_reference(self) -> None:
         # First RHS evaluation of the research implementation on a single
         # bypass link. Divide its volume rate by the local area for runoff.
-        result = Hlm252.equations(
+        result = Model252.equations(
             States(0.002, 0.065, 0.12),
             Parameters(),
             Forcings(precipitation=1e-6, potential_et=2e-7),
@@ -26,7 +26,7 @@ class Model252Tests(unittest.TestCase):
 
     def test_dry_store_limits_et_to_precipitation(self) -> None:
         forcings = Forcings(precipitation=1e-8, potential_et=2e-7)
-        result = Hlm252.equations(States(), Parameters(), forcings, GEOMETRY)
+        result = Model252.equations(States(), Parameters(), forcings, GEOMETRY)
         self.assertEqual(result.actual_et, forcings.precipitation)
         self.assertEqual(result.derivatives, States())
         self.assertEqual(result.runoff, 0.0)
@@ -36,7 +36,7 @@ class Model252Tests(unittest.TestCase):
             for pet in (0.0, 2e-7):
                 with self.subTest(states=states, pet=pet):
                     forcings = Forcings(precipitation=1e-6, potential_et=pet)
-                    rates = Hlm252.equations(states, Parameters(), forcings, GEOMETRY)
+                    rates = Model252.equations(states, Parameters(), forcings, GEOMETRY)
                     change = fsum(astuple(rates.derivatives))
                     self.assertAlmostEqual(
                         change + rates.runoff + rates.actual_et, forcings.precipitation, delta=1e-20

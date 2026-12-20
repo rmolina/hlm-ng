@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Annotated
 
-from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import Depth, DepthRate, Duration, Flag, Temperature, Units, Velocity
 
@@ -72,7 +72,7 @@ class Forcings:
             raise ValueError("frozen_ground must be a boolean")
 
 
-class Hlm400(HlmModel[Parameters, States, Forcings]):
+class Model400(HillslopeModel[Parameters, States, Forcings]):
     """Five water stores with snow, frozen ground and three runoff pathways."""
 
     @staticmethod
@@ -125,7 +125,7 @@ def _drainage(storage: float, residence_time: float) -> float:
 class BmiHlm400(BmiHlm[Parameters, States, Forcings]):
     """NextGen entry point for Model 400."""
 
-    model = Hlm400
+    model = Model400
     inputs = {
         "precipitation": Input("grid_rain_rate"),
         "potential_et": Input("water_potential_evaporation_flux", "divide"),

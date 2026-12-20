@@ -4,7 +4,7 @@ import unittest
 from dataclasses import dataclass
 from math import exp
 
-from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng._solver import solve_link
 from hlm_ng.routing import Bypass, Channel, PowerLawRouting
 
@@ -14,7 +14,7 @@ class Store:
     water: float
 
 
-class PassThrough(HlmModel[float, Store, float]):
+class PassThrough(HillslopeModel[float, Store, float]):
     @staticmethod
     def equations(
         states: Store, params: float, forcings: float, geometry: Geometry

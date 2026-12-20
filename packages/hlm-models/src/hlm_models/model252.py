@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import Depth, DepthRate, Dimensionless, Frequency, Velocity
 
@@ -51,7 +51,7 @@ class Forcings:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)
 
 
-class Hlm252(HlmModel[Parameters, States, Forcings]):
+class Model252(HillslopeModel[Parameters, States, Forcings]):
     """Three water stores with surface runoff and subsurface drainage."""
 
     @staticmethod
@@ -98,7 +98,7 @@ class Hlm252(HlmModel[Parameters, States, Forcings]):
 class BmiHlm252(BmiHlm[Parameters, States, Forcings]):
     """NextGen entry point for Model 252."""
 
-    model = Hlm252
+    model = Model252
     inputs = {
         "precipitation": Input("grid_rain_rate"),
         "potential_et": Input("water_potential_evaporation_flux", "divide"),

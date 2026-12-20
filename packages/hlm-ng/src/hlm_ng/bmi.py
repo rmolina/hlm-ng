@@ -11,10 +11,10 @@ import numpy as np
 
 from ._bmi_config import Config
 from ._bmi_data import BmiData, Variable
-from .model import HlmModel
+from .model import HillslopeModel
 from .network import LinkId
 from .routing import PowerLawRouting
-from .simulation import Simulation
+from .simulation import Hlm
 
 P = TypeVar("P")
 S = TypeVar("S")
@@ -35,12 +35,12 @@ class Input:
 class BmiHlm(BmiData, Generic[P, S, F]):
     """Bind a model class and its forcing names. NextGen constructs with no arguments."""
 
-    model: type[HlmModel[P, S, F]]
+    model: type[HillslopeModel[P, S, F]]
     inputs: Mapping[str, Input] = {}
 
     def __init__(self) -> None:
         self._variables = {}
-        self._simulation: Simulation[P, S, F] | None = None
+        self._simulation: Hlm[P, S, F] | None = None
 
     @property
     def link_ids(self) -> tuple[LinkId, ...]:
@@ -115,7 +115,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         if RUNOFF in variables:
             raise ValueError(f"Reserved name: {RUNOFF}")
         variables[RUNOFF] = Variable(output, "m", 0)
-        self._simulation = Simulation(
+        self._simulation = Hlm(
             model=self.model,
             network=self._network,
             parameters=params,
@@ -129,12 +129,12 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._simulation = None
         self._variables.clear()
 
-    def _active(self) -> Simulation[P, S, F]:
+    def _active(self) -> Hlm[P, S, F]:
         if self._simulation is None:
             raise RuntimeError("Initialize the BMI before advancing")
         return self._simulation
 
-    def _initial_simulation(self) -> Simulation[P, S, F]:
+    def _initial_simulation(self) -> Hlm[P, S, F]:
         # NextGen applies model_params after initialize. Validate the complete
         # parameter set together, independent of the order of BMI writes.
         def record(keys: tuple[str, ...], i: int) -> dict[str, float]:
@@ -150,7 +150,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             k: float(self.get_value_ptr(CHANNEL)[i])
             for i, k in enumerate(self._network.links)
         }
-        return Simulation(
+        return Hlm(
             model=self.model,
             network=self._network,
             parameters=params,
