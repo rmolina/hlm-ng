@@ -1,9 +1,9 @@
 # Penman–Monteith PET for Clear Creek
 
 The [example](../README.md) uses NOAA BMI PET once per hydrofabric divide.
-The prepared case already includes a tested library. To use it, run the
-example with the default settings. The instructions below cover rebuilding
-it and testing an existing NGIAB installation with its bundled library.
+The [case archives](../data/README.md) include PET configurations.
+Build the patched library separately, or reuse a tested local build.
+The instructions below also cover testing NGIAB with its bundled library.
 
 ## Why the example supplies a library
 
@@ -32,14 +32,15 @@ accept PET rates through BMI and have no dependency on this library.
 Use Linux with a C/C++ toolchain, CMake 3.12 or later, Make, curl, tar,
 patch and sha256sum. Build for the same architecture and a compatible
 C runtime as your NGIAB container. Run these commands from the repository
-root, setting `root` to your prepared data location.
+root with the NOAA environment and source paths set as described in the
+[example instructions](../README.md#run-from-the-archived-inputs).
 
 ```bash
-root=/path/to/hlm-ng-domain
 work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
 example=./examples/clear-creek
+"$example/data/unpack.sh" "$work/july-2021"
 "$example/pet/build.sh" "$work/pet"
-PET_BUILD="$work/pet" "$example/run.sh" "$root/july-2021" "$work/results"
+PET_BUILD="$work/pet" "$example/run.sh" "$work/july-2021" "$work/results"
 ```
 
 [build.sh](build.sh) downloads the pinned NOAA source, verifies its SHA-256
@@ -57,15 +58,15 @@ the accuracy of PET against observations.
 After the test passes, the script writes `libpetbmi.so` and
 `libpetbmi.sha256`. Set `PET_BUILD` only to a trusted build directory.
 The launcher verifies the local checksum, which can vary with the compiler.
-Without `PET_BUILD`, it checks the prepared case library against the
-reference checksum in [run.sh](../run.sh).
+If `PET_BUILD` is unset, the launcher expects a precompiled library in the
+case directory matching the reference checksum in [run.sh](../run.sh).
 
 ## Test the bundled library
 
 For a compatibility test, use the same case and a separate output directory.
 
 ```bash
-./examples/clear-creek/run.sh --bundled-pet "$root/july-2021" "$work/bundled"
+./examples/clear-creek/run.sh --bundled-pet "$work/july-2021" "$work/bundled"
 ```
 
 This flag skips the library mount and ignores `PET_BUILD`. It requires no

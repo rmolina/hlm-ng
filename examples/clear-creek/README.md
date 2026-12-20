@@ -5,61 +5,61 @@ Run Model 252 in NextGen for 12–19 July 2021, starting and ending at
 The prepared case includes initial states for 1,653 hillslope–link pairs
 and 34 t-route reaches. You can start directly on 12 July.
 
-## Run the example
+## Run from the archived inputs
+
+The [domain and forcing archives](data/README.md) in this repository
+include all 243 case inputs. The source data have separate terms, including
+a noncommercial license for Hydrography90m. See the data README for credits
+and changes.
 
 Use a Linux host with Docker, an existing NGIAB image matching the digest
-in [run.sh](run.sh), and a local installation of the NOAA NextGen Forcings
-Engine. The prepared case and the NOAA environment are stored outside Git.
-The launcher uses local files and does not download data or build an image.
+in [run.sh](run.sh), GNU tar with xz support, sha256sum and a local NOAA
+NextGen Forcings Engine installation. The example uses [NOAA revision
+5c17ceb](https://github.com/NOAA-OWP/ngen-forcing/tree/5c17ceb95babc72d95fdf2c2516eaece6d189d75/NextGen_Forcings_Engine_BMI).
+Building [patched PET](pet/README.md) requires a C/C++ toolchain, CMake,
+Make, curl and patch.
 
-From the root of this repository, set `root` to the directory containing
-`july-2021/` and `noaa/`. Choose a new output directory for each run.
+From the repository root, set `noaa` to the directory containing the
+Python environment and BMI source. Adjust the two paths if you installed
+them separately.
+
+```bash
+noaa=/path/to/hlm-ng-domain/noaa
+export NOAA_ENV="$noaa/engine"
+export NOAA_BMI="$noaa/NextGen_Forcings_Engine_BMI"
+
+example=./examples/clear-creek
+work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
+echo "$work"
+"$example/data/unpack.sh" "$work/july-2021"
+"$example/pet/build.sh" "$work/pet-build"
+export PET_BUILD="$work/pet-build"
+"$example/run.sh" "$work/july-2021" "$work/results"
+```
+
+The unpacker checks both SHA-256 digests and creates a new case directory.
+You can edit the extracted inputs without changing the archives. For
+another run in the same shell, repeat the last command with a fresh output
+path. Save anything you want to keep outside `/tmp`.
+
+To follow the simulated hour in a second terminal, set `work` to the printed
+path and run `tail -f "$work/results/forcing.log"`.
+
+For a compatibility test only, you can skip the PET build and run
+`"$example/run.sh" --bundled-pet "$work/july-2021" "$work/bundled"`.
+The bundled library has [known calculation errors](pet/README.md).
+
+### Reuse an existing local installation
+
+If you already have an extracted case with the tested `libpetbmi.so` and a
+sibling `noaa/` installation, you can run directly from those directories.
+In a fresh shell, the launcher discovers both dependencies automatically.
 
 ```bash
 root=/path/to/hlm-ng-domain
-
-./examples/clear-creek/run.sh \
-    "$root/july-2021" \
-    "$root/my-first-run"
-```
-
-The default run uses the patched NOAA PET library supplied with the case.
-If you need to build it, see the [PET build and test instructions](pet/README.md).
-For a compatibility test with the library bundled in NGIAB, pass
-`--bundled-pet` before the two directories. That version has known PET
-calculation errors. Use a different output directory for each mode.
-
-The launcher looks for the NOAA Python environment in `$root/noaa/engine`
-and the BMI source in `$root/noaa/NextGen_Forcings_Engine_BMI`. If they
-are elsewhere, set `NOAA_ENV` and `NOAA_BMI` to those directories before
-running the command.
-
-## Run in a temporary directory
-
-You can leave all inputs in place. The launcher reads the case and local
-package sources through read-only mounts. Only the output directory needs
-to be new. With `root` set as above, run the following from the repository root.
-
-```bash
 work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
 echo "$work"
 ./examples/clear-creek/run.sh "$root/july-2021" "$work/results"
-```
-
-To follow the simulated hour in a second terminal, set `work` to the printed
-path and run `tail -f "$work/results/forcing.log"`. The results are in
-`$work/results/gages.csv`. Copy anything you want to keep out of `/tmp`.
-
-If you plan to edit inputs, make a private copy first. Use this alternative
-with a fresh directory. The symlink lets the launcher reuse the NOAA
-installation, so the original drive must stay mounted.
-
-```bash
-work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
-echo "$work"
-cp -r "$root/july-2021" "$work/july-2021"
-ln -s "$root/noaa" "$work/noaa"
-./examples/clear-creek/run.sh "$work/july-2021" "$work/results"
 ```
 
 ## What runs where
@@ -79,7 +79,7 @@ ln -s "$root/noaa" "$work/noaa"
 
 ## Read the results
 
-Start with `my-first-run/gages.csv`. It contains the hourly interval end
+Start with `$work/results/gages.csv`. It contains the hourly interval end
 in UTC and simulated discharge in m³/s at Oxford (`wb-1091166`) and
 Coralville (`wb-1091169`). The launcher also prints each peak and its time.
 
