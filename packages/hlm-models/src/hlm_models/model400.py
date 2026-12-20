@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import Depth, DepthRate, Duration, Flag, Temperature, Units, Velocity
 
 from ._validation import finite, nonnegative
@@ -119,3 +120,13 @@ class Hlm400(HlmModel[Parameters, States, Forcings]):
 def _drainage(storage: float, residence_time: float) -> float:
     """The prototype switches off drainage for residence times below one minute."""
     return max(storage, 0.0) / residence_time if residence_time >= _MINUTE else 0.0
+
+
+class BmiHlm400(BmiHlm[Parameters, States, Forcings]):
+    """NextGen entry point for Model 400."""
+
+    model = Hlm400
+    inputs = {
+        "precipitation": Input("grid_rain_rate"),
+        "potential_et": Input("water_potential_evaporation_flux", "divide"),
+    }

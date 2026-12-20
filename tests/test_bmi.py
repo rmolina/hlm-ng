@@ -1,0 +1,284 @@
+"""Use the BMI as a driver would, with input order opposite to routing order."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from bmipy import Bmi
+
+from hlm_models.model252 import BmiHlm252, Forcings, Hlm252, Parameters, States
+from hlm_models.model400 import BmiHlm400
+from hlm_ng import Geometry, Simulation
+from hlm_ng.network import Link, Network
+from hlm_ng.routing import PowerLawRouting
+
+RAIN = "grid_rain_rate"
+PET = "water_potential_evaporation_flux"
+RUNOFF = "land_surface_water__runoff_depth"
+
+
+class BmiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "divide.json"
+        self.links: list[dict[str, Any]] = [
+            dict(
+                id="out",
+                downstream=None,
+                area_m2=50000,
+                length_m=120,
+                bypass=True,
+                x=20,
+                y=30,
+            ),
+            dict(id=7, downstream="out", area_m2=200000, length_m=300, x=10, y=50),
+        ]
+        self.config: dict[str, Any] = dict(
+            divide_id="cat-1", divide_area_m2=260000, network=dict(links=self.links)
+        )
+        self.bmi = BmiHlm252()
+        self.addCleanup(self.bmi.finalize)
+
+    def initialize(self) -> None:
+        self.path.write_text(json.dumps(self.config))
+        self.bmi.initialize(str(self.path))
+
+    def test_metadata(self) -> None:
+        self.initialize()
+        b = self.bmi
+        self.assertIsInstance(b, Bmi)
+        self.assertEqual(b.divide_id, "cat-1")
+        self.assertEqual(b.link_ids, ("out", 7))
+        self.assertEqual(b.get_input_var_names(), (RAIN, PET))
+        self.assertEqual(b.get_output_var_names(), (RUNOFF,))
+        self.assertEqual((b.get_input_item_count(), b.get_output_item_count()), (2, 1))
+        self.assertEqual((b.get_time_step(), b.get_time_units()), (3600, "s"))
+        self.assertEqual(b.get_start_time(), 0)
+        self.assertGreater(b.get_end_time(), b.get_time_step())
+        self.assertEqual(b.get_grid_type(1), "points")
+        self.assertEqual(b.get_grid_type(0), "scalar")
+        self.assertEqual((b.get_grid_rank(0), b.get_grid_rank(1)), (0, 2))
+        self.assertEqual(
+            (
+                b.get_grid_node_count(1),
+                b.get_grid_edge_count(1),
+                b.get_grid_face_count(1),
+            ),
+            (2, 0, 0),
+        )
+        for name, grid, unit in [
+            (RAIN, 1, "m s-1"),
+            (PET, 0, "m s-1"),
+            (RUNOFF, 0, "m"),
+            ("v_h", 0, "m s-1"),
+            ("v_0", 0, "m s-1"),
+            ("pond", 1, "m"),
+            ("channel_volume", 1, "m3"),
+        ]:
+            self.assertEqual(b.get_var_type(name), "float64")
+            self.assertEqual(b.get_var_units(name), unit)
+            self.assertEqual(b.get_var_grid(name), grid)
+            self.assertEqual(b.get_var_location(name), "node")
+            self.assertEqual(b.get_var_itemsize(name), 8)
+            self.assertEqual(b.get_var_nbytes(name), 8 * b.get_grid_size(grid))
+        np.testing.assert_array_equal(b.get_grid_x(1, np.empty(2)), [20, 10])
+        np.testing.assert_array_equal(b.get_grid_y(1, np.empty(2)), [30, 50])
+        with self.assertRaises(KeyError):
+            b.get_var_grid("unknown")
+        with self.assertRaises(KeyError):
+            b.get_grid_size(2)
+
+    def test_restart_and_nextgen_overrides_match_simulation(self) -> None:
+        states = [
+            dict(id=7, states=dict(pond=0.002), channel_m3=0.4),
+            dict(id="out", states=dict(topsoil=0.03)),
+        ]
+        self.config.update(
+            initial_states=states,
+            parameters=dict(k_i_factor=0.03),
+            routing=dict(lambda_2=-0.05),
+        )
+        for field in ("network", "parameters", "routing", "initial_states"):
+            other = self.path.with_name(field + ".json")
+            other.write_text(json.dumps(self.config[field]))
+            self.config[field] = other.name
+        self.initialize()
+        b = self.bmi
+        network = Network(
+            [
+                Link(
+                    id="out",
+                    downstream=None,
+                    geometry=Geometry(area_m2=50000, length_m=120),
+                    bypass=True,
+                ),
+                Link(
+                    id=7,
+                    downstream="out",
+                    geometry=Geometry(area_m2=200000, length_m=300),
+                ),
+            ]
+        )
+        sim = Simulation(
+            model=Hlm252,
+            network=network,
+            parameters=Parameters(k_i_factor=0.03, v_h=0.04),
+            states={"out": States(topsoil=0.03), 7: States(pond=0.003)},
+            channel_volumes={"out": 0, 7: 0.4},
+            routing=PowerLawRouting(v_0=0.4, lambda_2=-0.05),
+        )
+        pond = b.get_value_ptr("pond")
+        output = b.get_value_ptr(RUNOFF)
+        np.testing.assert_array_equal(pond, [0, 0.002])
+        b.set_value("v_h", np.array([0.04]))
+        b.get_value_ptr("v_0")[0] = 0.4
+        b.set_value_at_indices("pond", np.array([1]), np.array([0.003]))
+        b.set_value(PET, np.array([1e-8]))
+        for rain in (1e-6, 0.0):
+            b.set_value(RAIN, np.array([0.0, rain]))
+            b.update()
+            step = sim.advance(
+                duration=3600,
+                forcings={
+                    "out": Forcings(precipitation=0, potential_et=1e-8),
+                    7: Forcings(precipitation=rain, potential_et=1e-8),
+                },
+            )
+            self.assertEqual(output[0], step.export_m3 / 260000)
+            self.assertEqual(b.get_current_time(), step.time_s)
+            self.assertIs(output, b.get_value_ptr(RUNOFF))
+            self.assertIs(pond, b.get_value_ptr("pond"))
+            self.assertEqual(pond[1], step.states[7].pond)
+            self.assertEqual(
+                b.get_value_ptr("channel_volume")[1], step.channel_volumes[7]
+            )
+        for key in ("v_h", "v_0", "pond", RUNOFF):
+            with self.assertRaises(ValueError):
+                b.set_value(key, np.zeros_like(b.get_value_ptr(key)))
+
+    def test_array_access(self) -> None:
+        self.initialize()
+        b = self.bmi
+        inds = np.array([1, 0])
+        data = np.array([3e-6, 2e-6])
+        b.set_value_at_indices(RAIN, inds, data)
+        dest = np.empty(2)
+        self.assertIs(b.get_value(RAIN, dest), dest)
+        np.testing.assert_array_equal(dest, data[::-1])
+        self.assertIs(b.get_value_at_indices(RAIN, dest, inds), dest)
+        np.testing.assert_array_equal(dest, data)
+        dest.fill(0)
+        np.testing.assert_array_equal(b.get_value_ptr(RAIN), data[::-1])
+        with self.assertRaises(IndexError):
+            b.set_value_at_indices(RAIN, np.array([-1]), np.ones(1))
+        with self.assertRaises(ValueError):
+            b.set_value_at_indices(RAIN, inds, np.ones(1))
+        with self.assertRaises(ValueError):
+            b.set_value(RAIN, np.ones(1))
+        with self.assertRaises(ValueError):
+            b.get_value(PET, dest)
+
+    def test_clock_grids_and_lifecycle(self) -> None:
+        for row in self.links:
+            del row["x"], row["y"]
+        self.config.update(
+            timestep_s=300,
+            forcing_grids={"precipitation": "divide", "potential_et": "hillslope"},
+        )
+        self.initialize()
+        b = self.bmi
+        with self.assertRaises(RuntimeError):
+            self.initialize()
+        self.assertEqual(b.get_var_grid(RAIN), 0)
+        self.assertEqual(b.get_var_grid(PET), 1)
+        with self.assertRaises(NotImplementedError):
+            b.get_grid_x(1, np.empty(2))
+        b.set_value(RAIN, np.array([1e-6]))
+        b.set_value(PET, np.array([0, 1e-8]))
+        b.update_until(600)
+        b.update_until(600)
+        self.assertEqual(b.get_current_time(), 600)
+        for target in [0, 605, float("nan")]:
+            with self.assertRaises(ValueError):
+                b.update_until(target)
+        b.finalize()
+        with self.assertRaises(RuntimeError):
+            b.update()
+        self.initialize()
+        self.assertEqual(b.get_current_time(), 0)
+        self.assertTrue(np.isnan(b.get_value_ptr(RAIN)).all())
+
+    def test_failed_updates_keep_previous_state(self) -> None:
+        self.initialize()
+        b = self.bmi
+        b.set_value(RAIN, np.array([1e-6, 0]))
+        with self.assertRaisesRegex(ValueError, PET):
+            b.update()
+        b.set_value(PET, np.zeros(1))
+        b.set_value("channel_volume", np.array([1, 0]))
+        with self.assertRaises(ValueError):
+            b.update()
+        self.assertEqual(b.get_current_time(), 0)
+        b.set_value("channel_volume", np.zeros(2))
+        b.update()
+        before = b.get_value_ptr("pond").copy()
+        q = b.get_value_ptr(RUNOFF).copy()
+        b.set_value(RAIN, np.array([1e-6, -1e-6]))
+        with self.assertRaises(ValueError):
+            b.update()
+        np.testing.assert_array_equal(b.get_value_ptr("pond"), before)
+        np.testing.assert_array_equal(b.get_value_ptr(RUNOFF), q)
+        self.assertEqual(b.get_current_time(), 3600)
+
+    def test_invalid_configuration(self) -> None:
+        original = self.config.copy()
+        row = dict(id=7, states={})
+        changes: list[dict[str, Any]] = [
+            dict(initial_states=[row]),
+            dict(initial_states=[row, row]),
+            dict(initial_states={"pond": -1}),
+            dict(timestep_s=0),
+            dict(divide_area_m2=0),
+            dict(network={"links": [dict(self.links[0], downstream=999)]}),
+            dict(network={"links": [self.links[0], dict(self.links[1], x=None)]}),
+            dict(forcing_grids=dict(unknown="divide")),
+            dict(forcing_grids=dict(precipitation="unknown")),
+        ]
+        for change in changes:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.config = original | change
+                self.initialize()
+
+    def test_model400_flag_and_snow(self) -> None:
+        self.config["parameters"] = dict(
+            static_capacity=0.1,
+            infiltration=0.009 / 3600,
+            percolation=0.003 / 3600,
+            surface_velocity=0.025,
+            interflow_time=172800,
+            baseflow_time=15 * 86400,
+            melt_factor=0.003 / 86400,
+            temperature_threshold=1,
+        )
+        self.path.write_text(json.dumps(self.config))
+        b = BmiHlm400()
+        self.addCleanup(b.finalize)
+        b.initialize(str(self.path))
+        self.assertEqual(
+            b.get_input_var_names(), (RAIN, PET, "temperature", "frozen_ground")
+        )
+        self.assertEqual(b.get_var_units("temperature"), "degC")
+        b.set_value(RAIN, np.array([0.012 / 3600, 0.0]))
+        b.set_value(PET, np.zeros(1))
+        b.set_value("temperature", np.array([-5, -5]))
+        b.set_value("frozen_ground", np.array([0, 0.5]))
+        with self.assertRaisesRegex(ValueError, "0 or 1"):
+            b.update()
+        b.set_value("frozen_ground", np.array([1, 0]))
+        b.update()
+        np.testing.assert_allclose(b.get_value_ptr("snow"), [0.012, 0])
+        self.assertEqual(b.get_value_ptr(RUNOFF)[0], 0)
