@@ -1,0 +1,169 @@
+"""Advance a single HLM domain between externally requested times."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from math import fsum, isfinite
+from types import MappingProxyType
+from typing import Generic, TypeVar, get_type_hints
+
+from ._solver import LinkResult, solve_link
+from .model import HlmModel
+from .network import LinkId, Network
+from .routing import PowerLawRouting, Routing
+from .units import Area, Depth, Discharge, Duration, Volume
+
+P = TypeVar("P")
+S = TypeVar("S")
+F = TypeVar("F")
+T = TypeVar("T")
+
+
+def _by_link(
+    network: Network, values: T | Mapping[LinkId, T], record: type[T], name: str
+) -> dict[LinkId, T]:
+    """Expand one shared record or align an exact set of records by ID."""
+    if isinstance(values, Mapping):
+        if values.keys() != network.links.keys():
+            raise ValueError(f"{name} must have exactly the network link IDs")
+        records = {key: values[key] for key in network.links}
+    else:
+        records = dict.fromkeys(network.links, values)
+    for key, value in records.items():
+        if not isinstance(value, record):
+            raise TypeError(f"Expected {record.__name__} for {name} on link {key!r}")
+    return records
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StepResult(Generic[S]):
+    """Endpoint records and volumes integrated over one forcing interval."""
+
+    time_s: Duration
+    duration_s: Duration
+    states: Mapping[LinkId, S]
+    channel_volumes: Mapping[LinkId, Volume]
+    export_m3: Volume
+    evaporation_m3: Volume
+
+    @property
+    def mean_discharge_m3_s(self) -> Discharge:
+        return self.export_m3 / self.duration_s
+
+    def runoff_depth(self, *, area_m2: Area) -> Depth:
+        """Express the outlet volume over the receiving divide's area."""
+        if not isfinite(area_m2) or area_m2 <= 0:
+            raise ValueError("Expected a finite, positive receiving area")
+        return self.export_m3 / area_m2
+
+
+class Simulation(Generic[P, S, F]):
+    """An independent network with one externally controlled clock."""
+
+    def __init__(
+        self,
+        *,
+        model: type[HlmModel[P, S, F]],
+        network: Network,
+        parameters: P | Mapping[LinkId, P],
+        states: S | Mapping[LinkId, S],
+        routing: Routing = PowerLawRouting(),
+        channel_volumes: Mapping[LinkId, Volume] | None = None,
+    ) -> None:
+        self._model = model
+        self._network = network
+        self._channels = network.channels(routing)
+        hints = get_type_hints(model.equations)
+        self._forcing_type: type[F] = hints["forcings"]
+        self._names = tuple(field.name for field in fields(hints["states"]))
+        self._parameters = _by_link(network, parameters, hints["params"], "parameters")
+        initial = _by_link(network, states, hints["states"], "states")
+        volumes = (
+            dict.fromkeys(network.links, 0.0)
+            if channel_volumes is None
+            else dict(channel_volumes)
+        )
+        if volumes.keys() != network.links.keys():
+            raise ValueError("Channel volumes must have exactly the network link IDs")
+        for key, link in network.links.items():
+            depths = (getattr(initial[key], name) for name in self._names)
+            if any(not isfinite(d) or d < 0 for d in depths):
+                raise ValueError(f"Invalid initial hillslope storage on link {key!r}")
+            v = volumes[key]
+            if not isfinite(v) or v < 0 or (link.bypass and v != 0):
+                raise ValueError(f"Invalid initial channel volume on link {key!r}")
+
+        self._states: Mapping[LinkId, S] = MappingProxyType(initial)
+        self._volumes: Mapping[LinkId, Volume] = MappingProxyType(volumes)
+        self._time = 0.0
+
+    @property
+    def time_s(self) -> Duration:
+        return self._time
+
+    @property
+    def states(self) -> Mapping[LinkId, S]:
+        return self._states
+
+    @property
+    def channel_volumes(self) -> Mapping[LinkId, Volume]:
+        return self._volumes
+
+    @property
+    def storage_m3(self) -> Volume:
+        """Water in hillslope stores and channels across the domain."""
+        return fsum(
+            link.geometry.area_m2
+            * fsum(getattr(self._states[k], n) for n in self._names)
+            + self._volumes[k]
+            for k, link in self._network.links.items()
+        )
+
+    def advance(
+        self, *, forcings: F | Mapping[LinkId, F], duration: Duration
+    ) -> StepResult[S]:
+        """Hold forcings constant for duration seconds and commit on success."""
+        end = self._time + duration
+        if not isfinite(end) or end <= self._time:
+            raise ValueError("Duration must advance time by a finite positive interval")
+        network = self._network
+        inputs = _by_link(network, forcings, self._forcing_type, "forcings")
+        pending: dict[LinkId, LinkResult[S]] = {}
+        states: dict[LinkId, S] = {}
+        volumes: dict[LinkId, Volume] = {}
+        evaporation: list[Volume] = []
+
+        for key in network.order:
+            # Each trajectory has just one consumer in a single-outlet tree.
+            parents = [pending.pop(parent) for parent in network.upstream[key]]
+            try:
+                result = solve_link(
+                    self._model,
+                    self._names,
+                    self._states[key],
+                    self._parameters[key],
+                    inputs[key],
+                    self._channels[key],
+                    self._volumes[key],
+                    parents,
+                    duration,
+                )
+            except Exception as exc:
+                exc.add_note(f"Link {key!r}, interval {self._time} to {end} seconds")
+                raise
+            pending[key] = result
+            states[key] = result.states
+            volumes[key] = result.volume
+            evaporation.append(result.evaporation)
+
+        step = StepResult(
+            time_s=end,
+            duration_s=duration,
+            states=MappingProxyType({key: states[key] for key in network.links}),
+            channel_volumes=MappingProxyType(
+                {key: volumes[key] for key in network.links}
+            ),
+            export_m3=pending[network.outlet].export,
+            evaporation_m3=fsum(evaporation),
+        )
+        self._states, self._volumes, self._time = step.states, step.channel_volumes, end
+        return step

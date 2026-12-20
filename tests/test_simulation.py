@@ -1,0 +1,164 @@
+"""End-to-end interval tests without an external driver or case files."""
+
+import unittest
+from math import inf, nan
+
+from hlm_models.model252 import Forcings, Hlm252, Parameters, States
+from hlm_ng import Geometry, Rates, Simulation
+from hlm_ng.network import Link, LinkId, Network
+
+DRY = Forcings(precipitation=0, potential_et=1e-8)
+STORM: dict[LinkId, Forcings] = {
+    1: Forcings(precipitation=1.2e-5, potential_et=1e-8),
+    2: Forcings(precipitation=2.1e-6, potential_et=1e-8),
+    3: Forcings(precipitation=3e-6, potential_et=1e-8),
+}
+
+
+def confluence(bypass: bool = False) -> Network:
+    return Network(
+        [
+            Link(
+                id=3,
+                downstream=None,
+                geometry=Geometry(area_m2=200000, length_m=320),
+                bypass=bypass,
+            ),
+            Link(id=1, downstream=3, geometry=Geometry(area_m2=1200000, length_m=410)),
+            Link(id=2, downstream=3, geometry=Geometry(area_m2=300000, length_m=180)),
+        ]
+    )
+
+
+class SimulationTests(unittest.TestCase):
+    def test_four_hours_against_clear_creek_implementation(self) -> None:
+        # Hourly outlet volumes from the original runoff/hlm252.py with
+        # two wet hours followed by two dry hours on this confluence.
+        for bypass, expected in (
+            (False, [69.4012997861, 537.232929082, 1015.15745775, 923.37646317]),
+            (True, [186.650939244, 743.877749415, 1064.83237762, 864.700032452]),
+        ):
+            network = confluence(bypass)
+            sim = Simulation(
+                model=Hlm252, network=network, parameters=Parameters(), states=States()
+            )
+            for hour, reference in enumerate(expected):
+                with self.subTest(hour=hour, bypass=bypass):
+                    before = sim.storage_m3
+                    step = sim.advance(
+                        forcings=STORM if hour < 2 else DRY, duration=3600
+                    )
+                    rain = (
+                        sum(
+                            STORM[k].precipitation * link.geometry.area_m2 * 3600
+                            for k, link in network.links.items()
+                        )
+                        if hour < 2
+                        else 0.0
+                    )
+                    self.assertAlmostEqual(
+                        step.export_m3, reference, delta=1e-6 * reference
+                    )
+                    self.assertAlmostEqual(
+                        before + rain,
+                        sim.storage_m3 + step.evaporation_m3 + step.export_m3,
+                        delta=1e-7,
+                    )
+                    self.assertEqual(step.time_s, 3600 * (hour + 1))
+                    self.assertEqual(tuple(step.states), (3, 1, 2))
+                    self.assertAlmostEqual(
+                        step.mean_discharge_m3_s * 3600, step.export_m3
+                    )
+                    self.assertAlmostEqual(
+                        step.runoff_depth(area_m2=1.8e6) * 1.8e6, step.export_m3
+                    )
+                    self.assertEqual(step.channel_volumes[3] == 0, bypass)
+            self.assertAlmostEqual(sim.states[3].topsoil, 0.021006651067, delta=1e-9)
+
+    def test_restart_after_distributed_parameters(self) -> None:
+        network = confluence()
+        params: dict[LinkId, Parameters] = {
+            1: Parameters(v_h=0.03),
+            2: Parameters(),
+            3: Parameters(),
+        }
+        sim = Simulation(
+            model=Hlm252, network=network, parameters=params, states=States()
+        )
+        first = sim.advance(forcings=STORM, duration=1800)
+        later = sim.advance(forcings=DRY, duration=600)
+        restarted = Simulation(
+            model=Hlm252,
+            network=Network(reversed(tuple(network.links.values()))),
+            parameters=params,
+            states=first.states,
+            channel_volumes=first.channel_volumes,
+        )
+        replay = restarted.advance(forcings=DRY, duration=600)
+        self.assertEqual(replay.export_m3, later.export_m3)
+        self.assertEqual(replay.channel_volumes, later.channel_volumes)
+        self.assertEqual(replay.states, later.states)
+        self.assertEqual(restarted.time_s, 600)
+        self.assertEqual(sim.time_s, 2400)
+
+    def test_failure_after_headwater_leaves_time_and_states_intact(self) -> None:
+        class FailingModel(Hlm252):
+            @staticmethod
+            def equations(
+                states: States,
+                params: Parameters,
+                forcings: Forcings,
+                geometry: Geometry,
+            ) -> Rates[States]:
+                if geometry.length_m == 320 and forcings.precipitation:
+                    raise RuntimeError("outlet failure")
+                return Hlm252.equations(states, params, forcings, geometry)
+
+        sim = Simulation(
+            model=FailingModel,
+            network=confluence(),
+            parameters=Parameters(),
+            states=States(pond=0.001),
+        )
+        before = sim.advance(forcings=DRY, duration=60)
+        with self.assertRaisesRegex(RuntimeError, "outlet failure"):
+            sim.advance(forcings=STORM, duration=3600)
+        self.assertEqual(sim.time_s, 60)
+        self.assertEqual(sim.states, before.states)
+        self.assertEqual(sim.channel_volumes, before.channel_volumes)
+        self.assertEqual(sim.advance(forcings=DRY, duration=60).time_s, 120)
+
+    def test_invalid_inputs(self) -> None:
+        network = confluence(True)
+        with self.assertRaises(ValueError):
+            Simulation(
+                model=Hlm252,
+                network=network,
+                parameters=Parameters(),
+                states=States(),
+                channel_volumes={1: 0, 2: 0, 3: 1},
+            )
+        sim = Simulation(
+            model=Hlm252, network=network, parameters=Parameters(), states=States()
+        )
+        for duration in (0, -1, inf, nan):
+            with self.assertRaises(ValueError):
+                sim.advance(forcings=DRY, duration=duration)
+        with self.assertRaises(ValueError):
+            sim.advance(forcings={1: DRY, 2: DRY}, duration=3600)
+        self.assertEqual(sim.time_s, 0)
+
+    def test_depletion(self) -> None:
+        sim = Simulation(
+            model=Hlm252,
+            network=confluence(),
+            parameters=Parameters(),
+            states=States(pond=1e-7),
+        )
+        initial = sim.storage_m3
+        step = sim.advance(forcings=DRY, duration=3600)
+        self.assertAlmostEqual(
+            sim.storage_m3 + step.export_m3 + step.evaporation_m3, initial, delta=1e-9
+        )
+        for state in step.states.values():
+            self.assertEqual(state, States())

@@ -4,7 +4,8 @@ from itertools import product
 from math import fsum
 
 from hlm_models.model400 import Forcings, Hlm400, Parameters, States
-from hlm_ng import Geometry
+from hlm_ng import Geometry, Simulation
+from hlm_ng.network import Link, Network
 
 GEOMETRY = Geometry(area_m2=200_000, length_m=320)
 # Synthetic inputs for comparison with ifc-hlm eaec439.
@@ -28,6 +29,24 @@ WARM = Forcings(
 
 
 class Model400Tests(unittest.TestCase):
+    def test_snow_accumulation_then_melt_through_a_channel(self) -> None:
+        network = Network([Link(id=1, downstream=None, geometry=GEOMETRY)])
+        sim = Simulation(
+            model=Hlm400, network=network, parameters=PARAMS, states=States()
+        )
+        cold = replace(WARM, temperature=-5.0, frozen_ground=True)
+        first = sim.advance(forcings=cold, duration=3600)
+        self.assertAlmostEqual(first.states[1].snow, 0.012)
+        self.assertEqual(first.export_m3, 0)
+        thaw = replace(WARM, precipitation=0.0, frozen_ground=True)
+        second = sim.advance(forcings=thaw, duration=3600)
+        self.assertAlmostEqual(second.states[1].snow, 0.012 - 0.015 / 24)
+        self.assertGreater(second.export_m3, 0)
+        self.assertAlmostEqual(
+            sim.storage_m3 + second.export_m3 + second.evaporation_m3,
+            0.012 * network.area_m2,
+        )
+
     def test_melt_and_recharge_reference(self) -> None:
         rates = Hlm400.equations(WET, PARAMS, WARM, GEOMETRY)
         # Prototype derivatives converted from m/min to m/s.
