@@ -18,6 +18,6 @@ files = ["packages", "tests", "examples"]
 [[tool.mypy.overrides]]
 module = [
     "geopandas.*", "pyogrio.*", "shapely.*",
-    "NextGen_Forcings_Engine.*", "yaml", "pandas", "netCDF4",
+    "data_processing.*", "xarray", "NextGen_Forcings_Engine.*", "yaml", "pandas", "netCDF4",
 ]
 ignore_missing_imports = true

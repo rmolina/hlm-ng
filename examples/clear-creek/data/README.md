@@ -14,6 +14,7 @@ The restart states come from the continuous Clear Creek simulation at
 forcing files include the extra land update at 00:00 UTC on 19 July.
 The [example instructions](../README.md) cover the NOAA forcing engine,
 PET library and NGIAB runtime.
+See [Regenerate Clear Creek inputs](rebuild.md) to rebuild the example from source data.
 
 ## Sources and changes
 

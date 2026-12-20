@@ -11,6 +11,7 @@ The [domain and forcing archives](data/README.md) in this repository
 include all 243 case inputs. The source data have separate terms, including
 a noncommercial license for Hydrography90m. See the data README for credits
 and changes.
+To regenerate inputs from their sources, see the [optional rebuild instructions](data/rebuild.md).
 
 Use a Linux host with Docker, an existing NGIAB image matching the digest
 in [run.sh](run.sh), GNU tar with xz support, sha256sum and a local NOAA
