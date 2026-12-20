@@ -9,7 +9,7 @@ import geopandas as gpd
 from shapely.geometry import LineString, box
 
 from hlm_models.model252 import BmiHlm252
-from tools.export_networks import Domain
+from tools.export_networks import NgHlmDomains
 
 
 class ExportTests(TestCase):
@@ -39,8 +39,8 @@ class ExportTests(TestCase):
             crs=5070,
         )
 
-    def domain(self) -> Domain:
-        return Domain.from_layers(self.hills, self.channels, self.divides)
+    def domain(self) -> NgHlmDomains:
+        return NgHlmDomains.from_layers(self.hills, self.channels, self.divides)
 
     def test_round_trip(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -51,7 +51,7 @@ class ExportTests(TestCase):
                 ("divides", self.divides),
             ]:
                 frame.to_file(path, layer=name, index=False)
-            domain = Domain.read(path)
+            domain = NgHlmDomains.read(path)
             self.assertEqual(domain.continuous.area_m2, 300)
             self.assertEqual(domain.continuous.links[2].downstream, 3)
             self.assertFalse(domain.continuous.links[2].bypass)

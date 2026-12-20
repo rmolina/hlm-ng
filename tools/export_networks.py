@@ -27,14 +27,16 @@ def _downstream(value: object) -> LinkId | None:
 
 
 @dataclass
-class Domain:
+class NgHlmDomains:
+    """A continuous HLM network and its independent networks for NextGen divides."""
+
     continuous: Network
     local: dict[str, Network]
     divide_areas: dict[str, float]
     points: dict[LinkId, tuple[float, float]]
 
     @classmethod
-    def read(cls, path: Path) -> "Domain":
+    def read(cls, path: Path) -> "NgHlmDomains":
         layers = [
             gpd.read_file(path, layer=layer, engine="pyogrio")
             for layer in ("hillslopes", "links", "divides")
@@ -47,7 +49,7 @@ class Domain:
         hillslopes: gpd.GeoDataFrame,
         links: gpd.GeoDataFrame,
         divides: gpd.GeoDataFrame,
-    ) -> "Domain":
+    ) -> "NgHlmDomains":
         hills = indexed_layer(hillslopes, "link_id", "Polygon")
         lines = indexed_layer(links, "link_id", "LineString")
         fabric = indexed_layer(divides, "divide_id", "Polygon")
@@ -136,7 +138,7 @@ def main() -> None:
     parser.add_argument("domain", type=Path)
     parser.add_argument("output", type=Path, help="New directory for JSON files")
     args = parser.parse_args()
-    domain = Domain.read(args.domain)
+    domain = NgHlmDomains.read(args.domain)
     domain.export(args.output)
     print(
         f"Exported {len(domain.continuous.links)} links and {len(domain.local)} divides"

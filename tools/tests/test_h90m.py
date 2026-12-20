@@ -8,7 +8,7 @@ import geopandas as gpd
 import numpy as np
 from shapely.geometry import LineString, Polygon, box
 
-from tools.export_networks import Domain
+from tools.export_networks import NgHlmDomains
 from tools.prepare_h90m import (
     connected_owners,
     prepare,
@@ -77,7 +77,7 @@ class HydrographyTests(TestCase):
                 dict(divide_id=names), geometry=[channels[0], channels[2]], crs=4326
             ).to_file(fabric, layer="flowpaths")
             prepare(lines, polygons, fabric, 3, 20, output)
-            domain = Domain.read(output)
+            domain = NgHlmDomains.read(output)
             self.assertEqual(domain.continuous.outlet, 3)
             self.assertEqual(domain.local["A"].outlet, 1)
             self.assertEqual(tuple(domain.local["B"].links), (2, 3))

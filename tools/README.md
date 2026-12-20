@@ -41,16 +41,17 @@ areas and lengths, so update those attributes when editing geometry.
 ```
 
 Set `domain` to the GeoPackage path and `output` to a **new** directory.
-The tool validates both representations before exporting.
+In Python, `NgHlmDomains.read(path)` from `tools.export_networks` builds
+and validates both representations before export.
 
 - `continuous.json` holds the complete network, including cross-divide
-  connections. All links route water in HLM. In Python, use
-  `Domain.read(path).continuous` from `tools.export_networks` to obtain
-  the same `Network` directly.
+  connections. All links route water in HLM. Use `.continuous` to get
+  this `Network` in Python.
 - `nextgen/<divide_id>.json` is a [BMI configuration](../README.md#drive-a-divide-through-bmi).
   The local network stops at each divide boundary. The bypass flags reserve
   channels for t-route. Each configuration uses the hydrofabric area for
-  runoff depth. Configure parameters, initial conditions and the clock as
+  runoff depth. Use `.local[divide_id]` to get this `Network` in Python.
+  Configure parameters, initial conditions and the clock as
   needed. Weather data and the NextGen realization are supplied separately.
 
 Both exports sort links by ID and include hillslope centroid coordinates

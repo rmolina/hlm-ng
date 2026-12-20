@@ -12,7 +12,7 @@ import pyogrio
 import shapely
 from numpy.typing import ArrayLike, NDArray
 
-from tools.export_networks import Domain
+from tools.export_networks import NgHlmDomains
 
 
 def upstream_ids(stream: ArrayLike, downstream: ArrayLike, outlet: int) -> list[int]:
@@ -271,7 +271,7 @@ def prepare(
             layer.to_file(
                 path, layer=name, driver="GPKG", engine="pyogrio", index=False
             )
-        domain = Domain.read(path)
+        domain = NgHlmDomains.read(path)
         check_coverage(gpd.read_file(path, layer="hillslopes").geometry)
         path.rename(destination)
     print(

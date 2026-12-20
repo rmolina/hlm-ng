@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import geopandas as gpd
 
-from tools.export_networks import Domain
+from tools.export_networks import NgHlmDomains
 from tools.prepare_h90m import prepare as prepare_domain
 from tools.prepare_noaa_mesh import prepare as prepare_mesh
 
@@ -54,7 +54,7 @@ def build(base: Path, destination: Path, segments: Path, polygons: Path) -> None
         domain = work / "domain.gpkg"
         prepare_domain(lines, hills, base / "fabric.gpkg", 252475551, 90, domain)
         networks = work / "export"
-        Domain.read(domain).export(networks)
+        NgHlmDomains.read(domain).export(networks)
         restore_states(base / "hlm", networks / "nextgen")
         case = work / "case"
         prepare_mesh(domain, case)
