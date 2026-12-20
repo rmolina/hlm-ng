@@ -72,3 +72,17 @@ This flag skips the library mount and ignores `PET_BUILD`. It requires no
 local PET binary. The per-divide PET configurations in `july-2021/pet/`
 are still required. The launcher records `bundled` or `patched` in
 `pet-mode.txt`. Use patched PET for the study configuration.
+
+Both modes completed the July example with the same restarts and rainfall.
+The bundled library produced 56.5% more PET over the week. Both simulated
+peaks occurred one hour later on 15 July.
+
+| Library | Weekly PET | Oxford peak (UTC) | Coralville peak (UTC) |
+| --- | ---: | ---: | ---: |
+| Patched | 42.58 mm | 13.79 m³/s at 14:00 | 15.51 m³/s at 18:00 |
+| Bundled | 66.66 mm | 8.68 m³/s at 15:00 | 9.33 m³/s at 19:00 |
+
+Weekly PET is the area-weighted mean across 34 hydrofabric divides over
+168 hours, excluding the terminal land update. The comparison includes
+both the NOAA revision change and the local wind correction. It cannot
+separate their effects or establish discharge accuracy against observations.
