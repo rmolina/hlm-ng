@@ -1,6 +1,6 @@
 # Regenerate Clear Creek inputs
 
-For a first run, use the [two small archives](README.md). The optional
+To reproduce the example, use the [two small archives](README.md). The optional
 workflows below create new, unpacked cases for the **same week**. They
 leave the original case and archives intact. Run from the repository root
 with [uv](https://docs.astral.sh/uv/) installed.
@@ -46,11 +46,17 @@ Use `"$work/weather"` as the data directory in the
 
 ## Networks and rainfall mesh from Hydrography90m
 
-**Optional large download.** Clear Creek lies in tile `h08v04` (100°W to
-80°W, 25°N to 45°N). The two original vector layers total **15.0 GB**.
-The [domain archive](README.md) contains the derived networks and mesh.
-It omits the source tile. Review the [source and noncommercial use
-terms](README.md#sources-and-changes) before downloading.
+> **We recommend skipping this download for the Clear Creek example.**
+> The two Hydrography90m layers total **15.0 GB**. The script extracts
+> about **6.4 MB** of streams and polygons around Clear Creek, then builds
+> a **1.69 MB** watershed GeoPackage. The **0.80 MB** compressed
+> [domain archive](README.md) already includes the resulting networks,
+> rainfall mesh and [initial states](README.md#initial-states).
+
+Download tile `h08v04` (100°W to 80°W, 25°N to 45°N) if you want to
+repeat the spatial preprocessing and lack local copies of the layers.
+Review the [source and noncommercial use terms](README.md#sources-and-changes)
+before downloading.
 
 Choose a persistent directory on a drive with enough space. The downloader
 uses curl and GNU stat. Run it again to resume an interrupted download.

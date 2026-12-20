@@ -9,12 +9,30 @@ archives against [SHA256SUMS](SHA256SUMS) before writing any inputs.
 | [domain.tar.xz](domain.tar.xz) | 73 | `fabric.gpkg`, 34 HLM networks with initial states in `hlm/`, the t-route restart in `channels.csv`, 34 PET configurations in `pet/`, `config.yml`, `mesh.nc` and `mapping.npz` |
 | [forcings.tar.xz](forcings.tar.xz) | 170 | 169 hourly AORC grids in `input/` and one NetCDF file of divide weather in `forcings.nc` |
 
-The restart states come from the continuous Clear Creek simulation at
-00:00 UTC on 12 July 2021. Both archives are specific to this week. The
-forcing files include the extra land update at 00:00 UTC on 19 July.
-The [example instructions](../README.md) cover the NOAA forcing engine,
-PET library and NGIAB runtime.
-See [Regenerate Clear Creek inputs](rebuild.md) to rebuild the example from source data.
+Both archives are specific to this week. The forcing files include the
+extra land update at 00:00 UTC on 19 July. See the [run instructions](../README.md)
+for the required environment and [expected discharge](../README.md#read-the-results).
+
+## Initial states
+
+The domain archive supplies the state of the basin at **00:00 UTC on
+12 July 2021**, just before the first update of the example.
+
+We ran Model 252 and t-route through 2019 and 2020 from dry and wet
+initial conditions. We compared hourly storage and discharge to check
+that the two runs had converged. We then started the 2021 simulation
+from the dry run's saved states on 1 January.
+
+To prepare the July restart, we replayed the first 4,608 hours of 2021
+using the saved hillslope rainfall and divide PET. We checked each
+divide's hourly runoff volume against the original run. Each
+`hlm/cat-*.json` stores pond, topsoil and subsurface water depths and
+channel volume for each hillslope–link pair. We took the flow and depth
+of each of the 34 reaches from the t-route output at the same time and
+saved them in `channels.csv`.
+
+The [optional preprocessing workflows](rebuild.md) reuse these states.
+They are specific to the supplied networks, model configuration and start time.
 
 ## Sources and changes
 

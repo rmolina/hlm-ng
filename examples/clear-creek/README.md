@@ -7,11 +7,12 @@ and 34 t-route reaches. You can start directly on 12 July.
 
 ## Run from the archived inputs
 
-The [domain and forcing archives](data/README.md) in this repository
-include all 243 case inputs. The source data have separate terms, including
-a noncommercial license for Hydrography90m. See the data README for credits
-and changes.
-To regenerate inputs from their sources, see the [optional rebuild instructions](data/rebuild.md).
+**Use the [bundled archives](data/README.md) to reproduce this run.** They
+include all 243 inputs in 1.12 MB, including the [July initial states](data/README.md#initial-states).
+You can skip the two-year warm-up and the 15 GB Hydrography90m download.
+The data README lists the source terms, including the noncommercial license
+for Hydrography90m. The [optional rebuild guide](data/rebuild.md) explains
+how to repeat the preprocessing.
 
 Use a Linux host with Docker, an existing NGIAB image matching the digest
 in [run.sh](run.sh), GNU tar with xz support, sha256sum and a local NOAA
@@ -83,6 +84,19 @@ echo "$work"
 Start with `$work/results/gages.csv`. It contains the hourly interval end
 in UTC and simulated discharge in m³/s at Oxford (`wb-1091166`) and
 Coralville (`wb-1091169`). The launcher also prints each peak and its time.
+
+With the supplied initial states and weather, the pinned NGIAB image,
+the NOAA engine revision above and patched PET, expect these simulated
+values over the 168 hourly intervals in `gages.csv`.
+
+| Gage | Weekly mean (m³/s) | Peak (m³/s) | Peak time (UTC) |
+| --- | ---: | ---: | --- |
+| Oxford | 1.28831 | 13.78551 | 15 July 2021, 14:00 |
+| Coralville | 1.99228 | 15.51306 | 15 July 2021, 18:00 |
+
+Compare values at the precision shown. Small floating-point differences
+can occur between runs. If the peaks differ, check that `pet-mode.txt`
+contains `patched` and that you used the unedited inputs.
 
 The `troute/` NetCDF file contains 168 hours of discharge for all 34
 reaches. The `ngen/` directory contains divide and nexus CSV files.
