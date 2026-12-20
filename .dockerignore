@@ -28,5 +28,6 @@
 !examples/clear-creek/data/README.md
 !docker/
 !docker/entrypoint.sh
+!docker/noaa-runtime.sh
 **/__pycache__
 **/*.pyc

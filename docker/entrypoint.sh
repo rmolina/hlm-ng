@@ -3,7 +3,8 @@
 set -euo pipefail
 
 NOAA_ENV=/opt/noaa/engine
-NOAA_BMI=/opt/noaa/NextGen_Forcings_Engine_BMI
+NOAA_PYTHON=/ngen/.venv/bin/python
+NOAA_BMI=/opt/noaa/NextGen_Forcings_Engine_BMI:$NOAA_ENV/lib/python3.11/site-packages
 source /example/noaa/runtime.sh
 
 usage() {

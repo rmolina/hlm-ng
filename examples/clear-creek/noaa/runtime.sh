@@ -2,7 +2,7 @@
 # Keep the NOAA Python path and ESMF settings local to the forcing process.
 noaa_python=(env PYTHONPATH="$NOAA_BMI" PYTHONNOUSERSITE=1
     ESMFMKFILE="$NOAA_ENV/lib/esmf.mk" WGRIB2=/usr/bin/false
-    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TZ=UTC "$NOAA_ENV/bin/python" -B)
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TZ=UTC "${NOAA_PYTHON:-$NOAA_ENV/bin/python}" -B)
 
 # Call from the output directory with the example and data directories.
 start_rain() {

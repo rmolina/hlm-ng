@@ -13,9 +13,9 @@ COPY examples/clear-creek/noaa/install.sh examples/clear-creek/noaa/linux-64.txt
 # ESMF embeds the absolute prefix. Keep it unchanged in the final image.
 RUN ./noaa/install.sh /opt/noaa
 
-# Keep the license alongside the engine and leave the download in the builder.
-RUN tar -xOzf /opt/noaa/*.tar.gz --wildcards --no-wildcards-match-slash 'ngen-forcing-*/LICENSE' > /opt/noaa/LICENSE \
-    && mv /opt/noaa/*.tar.gz /build/
+# Use NGIAB's Python at runtime. The full conda environment stays in the builder.
+RUN --mount=type=bind,source=docker/noaa-runtime.sh,target=/build/noaa-runtime.sh \
+    bash /build/noaa-runtime.sh
 
 FROM tools AS pet
 COPY examples/clear-creek/pet/ pet/
@@ -39,7 +39,7 @@ RUN set -e; for project in hlm-ng hlm-models; do \
 
 FROM awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17
 # Keep the large NOAA environment cached when the packages or example change.
-COPY --from=weather /opt/noaa/ /opt/noaa/
+COPY --from=weather /runtime/noaa/ /opt/noaa/
 # Replace the target of NGIAB's existing libpetbmi.so symlink.
 COPY --from=pet /build/patched/libpetbmi.so /dmod/shared_libs/libpetbmi.so.1.0.0
 COPY --from=pet /build/patched/check /build/patched/source/LICENSE \
