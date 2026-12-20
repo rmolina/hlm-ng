@@ -37,19 +37,19 @@ balances. Build products go to `dist/` and stay outside version control.
 After syncing the workspace, run this example with `.venv/bin/python`.
 
 ```python
-from hlm_models.model252 import Forcing, Hlm252, Parameters, State
+from hlm_models.model252 import Forcings, Hlm252, Parameters, States
 from hlm_ng import Geometry
 
 rates = Hlm252.equations(
-    state=State(pond=0.002, topsoil=0.065, subsurface=0.12),
+    states=States(pond=0.002, topsoil=0.065, subsurface=0.12),
     params=Parameters(),
-    forcing=Forcing(precipitation=1e-6, potential_et=2e-7),
+    forcings=Forcings(precipitation=1e-6, potential_et=2e-7),
     geometry=Geometry(area_m2=200_000, length_m=320),
 )
 print(rates.runoff)  # 6.8085e-08 m/s, before channel routing
 ```
 
-Each formulation defines its own `Parameters`, `State` and `Forcing` records
+Each formulation defines its own `Parameters`, `States` and `Forcings` records
 and implements `HlmModel.equations`. The caller supplies one set of values
 per hillslope and can reuse a parameter or forcing record across a divide.
 The [one-store example](tests/test_model.py) uses the framework alone.
@@ -60,7 +60,7 @@ derivatives sum to precipitation minus actual evapotranspiration and
 runoff. Multiplying runoff by local hillslope area gives the lateral inflow
 to the link in cubic metres per second.
 
-| Formulation | Water stores | Forcing |
+| Formulation | Water stores | Forcings |
 | --- | --- | --- |
 | [Model 252](packages/hlm-models/src/hlm_models/model252.py) | Pond, topsoil, subsurface | Precipitation and PET |
 | [Model 400](packages/hlm-models/src/hlm_models/model400.py) | Static, surface, gravitational, aquifer, snow | Precipitation, PET, air temperature and a frozen-ground flag |

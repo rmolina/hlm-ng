@@ -42,5 +42,5 @@ class HlmModel(ABC, Generic[P, S, F]):
 
     @staticmethod
     @abstractmethod
-    def equations(state: S, params: P, forcing: F, geometry: Geometry) -> Rates[S]:
+    def equations(states: S, params: P, forcings: F, geometry: Geometry) -> Rates[S]:
         """Evaluate one instantaneous water balance without advancing time."""

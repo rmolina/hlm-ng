@@ -30,7 +30,7 @@ class Parameters:
 
 
 @dataclass(frozen=True, slots=True)
-class State:
+class States:
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
     pond: float = 0.0
@@ -39,7 +39,7 @@ class State:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Forcing:
+class Forcings:
     """Precipitation and potential evapotranspiration rates (m/s)."""
 
     precipitation: float
@@ -49,17 +49,17 @@ class Forcing:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)
 
 
-class Hlm252(HlmModel[Parameters, State, Forcing]):
+class Hlm252(HlmModel[Parameters, States, Forcings]):
     """Three water stores with surface runoff and subsurface drainage."""
 
     @staticmethod
     def equations(
-        state: State, params: Parameters, forcing: Forcing, geometry: Geometry
-    ) -> Rates[State]:
+        states: States, params: Parameters, forcings: Forcings, geometry: Geometry
+    ) -> Rates[States]:
         # Trial integration stages can overshoot a drying store.
-        pond = max(state.pond, 0.0)
-        top = max(state.topsoil, 0.0)
-        deep = max(state.subsurface, 0.0)
+        pond = max(states.pond, 0.0)
+        top = max(states.topsoil, 0.0)
+        deep = max(states.subsurface, 0.0)
 
         k2 = params.v_h * geometry.length_m / geometry.area_m2
         surface = k2 * pond
@@ -74,17 +74,17 @@ class Hlm252(HlmModel[Parameters, State, Forcing]):
         w_deep = deep / (params.h_b - params.s_l)
         total = pond + w_top + w_deep
         if total > 0:
-            et = forcing.potential_et
+            et = forcings.potential_et
             pond_et = et * (pond / total)
             top_et = et * (w_top / total)
             deep_et = et * (w_deep / total)
         else:
-            et = min(forcing.potential_et, forcing.precipitation)
+            et = min(forcings.potential_et, forcings.precipitation)
             pond_et, top_et, deep_et = et, 0.0, 0.0
 
         return Rates(
-            derivatives=State(
-                pond=forcing.precipitation - surface - infiltration - pond_et,
+            derivatives=States(
+                pond=forcings.precipitation - surface - infiltration - pond_et,
                 topsoil=infiltration - percolation - top_et,
                 subsurface=percolation - baseflow - deep_et,
             ),

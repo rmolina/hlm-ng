@@ -38,7 +38,7 @@ class Parameters:
 
 
 @dataclass(frozen=True, slots=True)
-class State:
+class States:
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
     static: float = 0.0
@@ -49,7 +49,7 @@ class State:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Forcing:
+class Forcings:
     """Water rates in m/s, temperature in degrees Celsius.
 
     As in the prototype, exactly zero disables snow accumulation and melt.
@@ -67,26 +67,26 @@ class Forcing:
             raise ValueError("frozen_ground must be a boolean")
 
 
-class Hlm400(HlmModel[Parameters, State, Forcing]):
+class Hlm400(HlmModel[Parameters, States, Forcings]):
     """Five water stores with snow, frozen ground and three runoff pathways."""
 
     @staticmethod
     def equations(
-        state: State, params: Parameters, forcing: Forcing, geometry: Geometry
-    ) -> Rates[State]:
-        temperature = forcing.temperature
+        states: States, params: Parameters, forcings: Forcings, geometry: Geometry
+    ) -> Rates[States]:
+        temperature = forcings.temperature
         if temperature == 0.0:
             snow_change = 0.0
         elif temperature < params.temperature_threshold:
-            snow_change = forcing.precipitation
+            snow_change = forcings.precipitation
         else:
             melt = max(temperature, 0.0) * params.melt_factor
-            snow_change = -min(max(state.snow, 0.0) / _MINUTE, melt)
-        liquid = forcing.precipitation - snow_change
+            snow_change = -min(max(states.snow, 0.0) / _MINUTE, melt)
+        liquid = forcings.precipitation - snow_change
 
-        static = max(state.static, 0.0)
-        et = min(forcing.potential_et, static / _MINUTE)
-        if forcing.frozen_ground:
+        static = max(states.static, 0.0)
+        et = min(forcings.potential_et, static / _MINUTE)
+        if forcings.frozen_ground:
             overflow = liquid
             infiltration = 0.0
         else:
@@ -95,12 +95,12 @@ class Hlm400(HlmModel[Parameters, State, Forcing]):
         recharge = min(infiltration, params.percolation)
 
         k = params.surface_velocity * geometry.length_m / geometry.area_m2
-        surface = max(state.surface, 0.0) * min(k, 1.0 / _MINUTE)
-        interflow = _drainage(state.gravitational, params.interflow_time)
-        baseflow = _drainage(state.aquifer, params.baseflow_time)
+        surface = max(states.surface, 0.0) * min(k, 1.0 / _MINUTE)
+        interflow = _drainage(states.gravitational, params.interflow_time)
+        baseflow = _drainage(states.aquifer, params.baseflow_time)
 
         return Rates(
-            derivatives=State(
+            derivatives=States(
                 static=liquid - overflow - et,
                 surface=overflow - infiltration - surface,
                 gravitational=infiltration - recharge - interflow,

@@ -15,10 +15,10 @@ class Bucket:
 class Reservoir(HlmModel[float, Bucket, float]):
     @staticmethod
     def equations(
-        state: Bucket, params: float, forcing: float, geometry: Geometry
+        states: Bucket, params: float, forcings: float, geometry: Geometry
     ) -> Rates[Bucket]:
-        outflow = state.water * params
-        return Rates(derivatives=Bucket(forcing - outflow), runoff=outflow, actual_et=0.0)
+        outflow = states.water * params
+        return Rates(derivatives=Bucket(forcings - outflow), runoff=outflow, actual_et=0.0)
 
 
 class ModelTests(unittest.TestCase):
