@@ -23,6 +23,27 @@ class PassThrough(HlmModel[float, Store, float]):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_persistent_water_deficit_still_fails(self) -> None:
+        class Overdraft(PassThrough):
+            @staticmethod
+            def equations(
+                states: Store, params: float, forcings: float, geometry: Geometry
+            ) -> Rates[Store]:
+                return Rates(derivatives=Store(water=-1e-6), runoff=1e-6, actual_et=0)
+
+        with self.assertRaisesRegex(RuntimeError, "Invalid final land storage"):
+            solve_link(
+                Overdraft,
+                ("water",),
+                Store(water=0),
+                0.0,
+                0.0,
+                Bypass(geometry=Geometry(area_m2=1000, length_m=100)),
+                0.0,
+                [],
+                3600,
+            )
+
     def test_two_reservoirs_and_bypass(self) -> None:
         # Each channel has a residence time of 100 s. A unit step in
         # lateral inflow at the headwater yields a known cascade response.

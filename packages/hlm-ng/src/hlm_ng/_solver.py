@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from math import fsum, isfinite
+from math import fsum, inf, isfinite
 from typing import Generic, TypeVar
 
 import numpy as np
@@ -70,20 +70,29 @@ def solve_link(
             raise ValueError("Nonfinite storage derivative")
         return [*derivatives, land.actual_et, land.runoff * area, q]
 
-    result = solve_ivp(
-        rhs,
-        (0.0, duration),
-        initial,
-        method="RK45",
-        dense_output=isinstance(channel, Channel),
-        rtol=1e-8,
-        atol=[1e-14] * len(names) + [1e-14, 1e-9, 1e-9],
-    )
-    if not result.success:
-        raise RuntimeError(result.message)
-    end = result.y[:, -1].copy()
-    if not np.isfinite(end).all() or end[:-2].min() < -1e-12:
-        raise RuntimeError("Invalid final land storage or evaporation")
+    # A long adaptive step can overshoot a nearly dry store even when its
+    # local error estimate passes. Retry this link from the same initial
+    # conditions with a smaller step limit before rejecting the interval.
+    for max_step in (inf, duration / 64):
+        result = solve_ivp(
+            rhs,
+            (0.0, duration),
+            initial,
+            method="RK45",
+            dense_output=isinstance(channel, Channel),
+            rtol=1e-8,
+            atol=[1e-14] * len(names) + [1e-14, 1e-9, 1e-9],
+            max_step=max_step,
+        )
+        if not result.success:
+            raise RuntimeError(result.message)
+        end = result.y[:, -1].copy()
+        if not np.isfinite(end).all():
+            raise RuntimeError("Nonfinite final water balance")
+        if end[:-2].min() >= -1e-12:
+            break
+    else:
+        raise RuntimeError(f"Invalid final land storage or evaporation: {end[:-2]}")
     # Return roundoff-sized deficits to zero without creating water.
     depths = end[:-2]  # stores and ET are all in metres
     if depths.min() < 0:

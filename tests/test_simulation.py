@@ -148,6 +148,34 @@ class SimulationTests(unittest.TestCase):
             sim.advance(forcings={1: DRY, 2: DRY}, duration=3600)
         self.assertEqual(sim.time_s, 0)
 
+    def test_trace_pond_in_clear_creek_recession(self) -> None:
+        # Link 252452823 at 2021-07-13 00 UTC. An unrestricted RK45 step
+        # can overshoot the last picometres of surface water on this link.
+        link = Link(
+            id=252452823,
+            downstream=None,
+            geometry=Geometry(area_m2=64210.73681246716, length_m=186.50198979553977),
+            bypass=True,
+        )
+        sim = Simulation(
+            model=Hlm252,
+            network=Network([link]),
+            parameters=Parameters(),
+            states=States(
+                4.8429463963539115e-11, 0.016942562991271046, 0.006064126907728961
+            ),
+        )
+        initial = sim.storage_m3
+        step = sim.advance(
+            forcings=Forcings(precipitation=0, potential_et=4.222410600479686e-8),
+            duration=3600,
+        )
+        self.assertGreaterEqual(step.states[link.id].pond, 0)
+        self.assertLess(step.states[link.id].pond, 1e-14)
+        self.assertAlmostEqual(
+            sim.storage_m3 + step.export_m3 + step.evaporation_m3, initial, delta=1e-9
+        )
+
     def test_depletion(self) -> None:
         sim = Simulation(
             model=Hlm252,
