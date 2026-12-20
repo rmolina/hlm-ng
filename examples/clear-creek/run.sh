@@ -29,14 +29,13 @@ image=awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30
 noaa=$(dirname "$data")/noaa
 NOAA_ENV=$(realpath -m "${NOAA_ENV:-$noaa/engine}")
 NOAA_BMI=$(realpath -m "${NOAA_BMI:-$noaa/NextGen_Forcings_Engine_BMI}")
-export ESMFMKFILE="$NOAA_ENV/lib/esmf.mk" WGRIB2=/usr/bin/false
-export PYTHONPATH="$NOAA_BMI" PYTHONNOUSERSITE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TZ=UTC
-if [[ ! -x $NOAA_ENV/bin/python || ! -f $ESMFMKFILE || ! -d $NOAA_BMI/NextGen_Forcings_Engine ]]; then
+source "$here/noaa/runtime.sh"
+if [[ ! -x $NOAA_ENV/bin/python || ! -f $NOAA_ENV/lib/esmf.mk || ! -d $NOAA_BMI/NextGen_Forcings_Engine ]]; then
     echo "See $here/noaa/README.md to install NOAA or set NOAA_ENV and NOAA_BMI." >&2
     exit 1
 fi
 if $check_noaa; then
-    exec "$NOAA_ENV/bin/python" -B "$here/forcing.py" "$data" --check
+    exec "${noaa_python[@]}" "$here/forcing.py" "$data" --check
 fi
 for input in fabric.gpkg forcings.nc channels.csv mapping.npz config.yml mesh.nc; do
     if [[ ! -f $data/$input ]]; then echo "Missing $data/$input" >&2; exit 1; fi
@@ -70,30 +69,7 @@ cd "$2"
 mkdir ngen troute
 echo "$pet" >pet-mode.txt
 
-# One host process computes the rain field for all divides. The BMI clients
-# inside NGIAB request their hillslope rates through the shared rain.sock.
-echo "Hourly NOAA progress in $PWD/forcing.log"
-"$NOAA_ENV/bin/python" -Bu "$here/forcing.py" "$data" >forcing.log 2>&1 &
-pid=$!
-
-# Stop the server if startup fails or NextGen exits before the last request.
-cleanup() {
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    if [[ ! -f rain.npy ]]; then tail -20 forcing.log >&2; fi
-}
-trap cleanup EXIT
-
-# Give the engine up to two minutes to load the mesh and open its socket.
-for i in {1..120}; do
-    if [[ -S rain.sock ]]; then break; fi
-    kill -0 "$pid" || exit 1
-    sleep 1
-done
-if [[ ! -S rain.sock ]]; then
-    echo "Timed out waiting for the NOAA engine" >&2
-    exit 1
-fi
+start_rain "$here" "$data"
 
 # Mount the local Python sources and inputs read-only. Only the output
 # directory needs write access. The socket works with networking disabled.
@@ -106,11 +82,6 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     -v "$here:/example:ro" -v "$here/troute.yaml:/case/troute.yaml:ro" \
     -v "$data:/case/data:ro" -v "$PWD:/case/outputs" -w /case \
     "${pet_mount[@]}" \
-    --entrypoint /bin/bash "$image" -ec \
-    '/ngen/.venv/bin/python /example/restart.py && exec /dmod/bin/ngen-serial "$@"' ngen \
-    data/fabric.gpkg all data/fabric.gpkg all /example/realization.json 2>&1 | tee ngen.log
+    --entrypoint /bin/bash "$image" /example/nextgen.sh 2>&1 | tee ngen.log
 
-# Wait for NOAA to finish writing rain.npy and export the two t-route series.
-wait "$pid"
-trap - EXIT
-"$NOAA_ENV/bin/python" -B "$here/gages.py" "$PWD"
+finish_rain "$here"
