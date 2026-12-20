@@ -1,0 +1,10 @@
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[dependency-groups]
+dev = ["mypy>=1.16"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["packages"]
