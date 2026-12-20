@@ -23,13 +23,44 @@ root=/path/to/hlm-ng-domain
     "$root/my-first-run"
 ```
 
+The default run uses the patched NOAA PET library supplied with the case.
+If you need to build it, see the [PET build and test instructions](pet/README.md).
+For a compatibility test with the library bundled in NGIAB, pass
+`--bundled-pet` before the two directories. That version has known PET
+calculation errors. Use a different output directory for each mode.
+
 The launcher looks for the NOAA Python environment in `$root/noaa/engine`
 and the BMI source in `$root/noaa/NextGen_Forcings_Engine_BMI`. If they
 are elsewhere, set `NOAA_ENV` and `NOAA_BMI` to those directories before
 running the command.
 
-To follow the simulated hour from a second terminal, set the same `root`
-and run `tail -f "$root/my-first-run/forcing.log"`.
+## Run in a temporary directory
+
+You can leave all inputs in place. The launcher reads the case and local
+package sources through read-only mounts. Only the output directory needs
+to be new. With `root` set as above, run the following from the repository root.
+
+```bash
+work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
+echo "$work"
+./examples/clear-creek/run.sh "$root/july-2021" "$work/results"
+```
+
+To follow the simulated hour in a second terminal, set `work` to the printed
+path and run `tail -f "$work/results/forcing.log"`. The results are in
+`$work/results/gages.csv`. Copy anything you want to keep out of `/tmp`.
+
+If you plan to edit inputs, make a private copy first. Use this alternative
+with a fresh directory. The symlink lets the launcher reuse the NOAA
+installation, so the original drive must stay mounted.
+
+```bash
+work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
+echo "$work"
+cp -r "$root/july-2021" "$work/july-2021"
+ln -s "$root/noaa" "$work/noaa"
+./examples/clear-creek/run.sh "$work/july-2021" "$work/results"
+```
 
 ## What runs where
 
@@ -38,10 +69,10 @@ and run `tail -f "$root/my-first-run/forcing.log"`.
   [rain.py](rain.py) delivers one rate per hillslope to each divide over
   a local Unix socket.
 - Inside NGIAB, the [realization](realization.json) runs Penman–Monteith PET
-  once per divide. The launcher verifies the case's patched `libpetbmi.so`
-  and mounts it over the bundled library for this run. The patch restores
-  the configured wind measurement height after each update. The installed
-  Docker image stays unchanged.
+  once per divide. By default the launcher mounts NOAA PET `6c410f2` with
+  a [wind-height patch](pet/restore-height.patch) over the bundled `1eb7bd7`
+  library. The installed Docker image stays unchanged. The output file
+  `pet-mode.txt` records the mode used.
 - NextGen loads the local HLM package sources and advances one Model 252
   network per divide. Each network returns one runoff depth per hour.
   [t-route](troute.yaml) routes those contributions through the reaches.

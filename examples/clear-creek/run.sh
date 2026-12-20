@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Run Clear Creek with a local NOAA forcing engine and an existing NGIAB image.
-# Mount the patched PET library for this run only. The image stays unchanged.
+# Use patched PET by default. The image stays unchanged.
 set -euo pipefail
 
+pet=patched
+if [[ ${1:-} == --bundled-pet ]]; then
+    pet=bundled
+    shift
+fi
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 DATA_DIRECTORY NEW_OUTPUT_DIRECTORY" >&2
+    echo "Usage: $0 [--bundled-pet] DATA_DIRECTORY NEW_OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 
@@ -25,19 +30,37 @@ if [[ ! -x $NOAA_ENV/bin/python || ! -f $ESMFMKFILE || ! -d $NOAA_BMI/NextGen_Fo
     echo "Set NOAA_ENV and NOAA_BMI to the NOAA environment and BMI source directories." >&2
     exit 1
 fi
-for input in fabric.gpkg forcings.nc channels.csv mapping.npz config.yml mesh.nc libpetbmi.so; do
+for input in fabric.gpkg forcings.nc channels.csv mapping.npz config.yml mesh.nc; do
     if [[ ! -f $data/$input ]]; then echo "Missing $data/$input" >&2; exit 1; fi
 done
 
-# Require the build that restores the configured wind measurement height after
-# each PET update. The realization loads it through the image's libpetbmi.so link.
-pet_sha256=860c221465462d1b874c64f4caf96c2d4ac363e8f9891899a6fbc5d9122b4c06
-echo "$pet_sha256  $data/libpetbmi.so" | sha256sum -c -
+# Both modes use the same realization. Only the default overrides the target
+# of the image's libpetbmi.so link. Never fall back silently to bundled PET.
+pet_mount=()
+if [[ $pet == patched ]]; then
+    library_dir=$data
+    pet_sha256=860c221465462d1b874c64f4caf96c2d4ac363e8f9891899a6fbc5d9122b4c06
+    # A local build can differ across compilers. Its BMI test must pass
+    # before pet/build.sh writes the checksum.
+    if [[ -n ${PET_BUILD:-} ]]; then
+        library_dir=$(realpath "$PET_BUILD")
+        read -r pet_sha256 _ < "$library_dir/libpetbmi.sha256"
+    fi
+    if [[ ! -f $library_dir/libpetbmi.so ]]; then
+        echo "Missing patched PET library. See $here/pet/README.md to build it." >&2
+        exit 1
+    fi
+    echo "$pet_sha256  $library_dir/libpetbmi.so" | sha256sum -c -
+    pet_mount=(-v "$library_dir/libpetbmi.so:/dmod/shared_libs/libpetbmi.so.1.0.0:ro")
+else
+    echo "Warning: bundled PET has known calculation errors. Use only for compatibility testing." >&2
+fi
 
 # A fresh directory keeps each run's files and local socket separate.
 mkdir "$2"
 cd "$2"
 mkdir ngen troute
+echo "$pet" >pet-mode.txt
 
 # One host process computes the rain field for all divides. The BMI clients
 # inside NGIAB request their hillslope rates through the shared rain.sock.
@@ -74,7 +97,7 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     -v "$packages/hlm-ng/src:/hlm-ng:ro" -v "$packages/hlm-models/src:/hlm-models:ro" \
     -v "$here:/example:ro" -v "$here/troute.yaml:/case/troute.yaml:ro" \
     -v "$data:/case/data:ro" -v "$PWD:/case/outputs" -w /case \
-    -v "$data/libpetbmi.so:/dmod/shared_libs/libpetbmi.so.1.0.0:ro" \
+    "${pet_mount[@]}" \
     --entrypoint /bin/bash "$image" -ec \
     '/ngen/.venv/bin/python /example/restart.py && exec /dmod/bin/ngen-serial "$@"' ngen \
     data/fabric.gpkg all data/fabric.gpkg all /example/realization.json 2>&1 | tee ngen.log
