@@ -3,30 +3,77 @@
 import unittest
 from dataclasses import dataclass
 from math import inf, nan
+from typing import Annotated
 
 from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng.units import Depth, DepthRate, Frequency, Units
+
+
+@dataclass(frozen=True)
+class Parameters:
+    decay: Frequency
 
 
 @dataclass(frozen=True)
 class Bucket:
-    water: float
+    water: Depth
 
 
-class Reservoir(HlmModel[float, Bucket, float]):
+@dataclass(frozen=True)
+class Forcings:
+    rain: DepthRate
+
+
+class Reservoir(HlmModel[Parameters, Bucket, Forcings]):
     @staticmethod
     def equations(
-        states: Bucket, params: float, forcings: float, geometry: Geometry
+        states: Bucket, params: Parameters, forcings: Forcings, geometry: Geometry
     ) -> Rates[Bucket]:
-        outflow = states.water * params
-        return Rates(derivatives=Bucket(forcings - outflow), runoff=outflow, actual_et=0.0)
+        outflow = states.water * params.decay
+        return Rates(
+            derivatives=Bucket(forcings.rain - outflow), runoff=outflow, actual_et=0.0
+        )
 
 
 class ModelTests(unittest.TestCase):
     def test_one_store(self) -> None:
         geometry = Geometry(area_m2=500.0, length_m=10.0)
-        rates = Reservoir.equations(Bucket(0.1), 0.001, 0.0, geometry)
+        rates = Reservoir.equations(
+            Bucket(0.1), Parameters(0.001), Forcings(0.0), geometry
+        )
         self.assertAlmostEqual(rates.runoff, 1e-4)
         self.assertEqual(rates.derivatives.water, -rates.runoff)
+
+    def test_one_store_units(self) -> None:
+        self.assertEqual(
+            Reservoir.units(),
+            {
+                "parameters": {"decay": "s-1"},
+                "states": {"water": "m"},
+                "derivatives": {"water": "m s-1"},
+                "forcings": {"rain": "m s-1"},
+                "geometry": {"area_m2": "m2", "length_m": "m"},
+                "rates": {"runoff": "m s-1", "actual_et": "m s-1"},
+            },
+        )
+
+    def test_undeclared_derivative_unit(self) -> None:
+        @dataclass
+        class Incomplete:
+            water: Annotated[float, Units("mm")]
+
+        class Model(HlmModel[Parameters, Incomplete, Forcings]):
+            @staticmethod
+            def equations(
+                states: Incomplete,
+                params: Parameters,
+                forcings: Forcings,
+                geometry: Geometry,
+            ) -> Rates[Incomplete]:
+                raise AssertionError("Unit lookup must never run equations")
+
+        with self.assertRaisesRegex(ValueError, "water.*per_second"):
+            Model.units()
 
     def test_invalid_dimensions(self) -> None:
         for value in (0.0, -1.0, nan, inf):
