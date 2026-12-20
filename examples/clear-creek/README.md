@@ -14,25 +14,19 @@ The data README lists the source terms, including the noncommercial license
 for Hydrography90m. The [optional rebuild guide](data/rebuild.md) explains
 how to repeat the preprocessing.
 
-Use a Linux host with Docker, an existing NGIAB image matching the digest
-in [run.sh](run.sh), GNU tar with xz support, sha256sum and a local NOAA
-NextGen Forcings Engine installation. The example uses [NOAA revision
-5c17ceb](https://github.com/NOAA-OWP/ngen-forcing/tree/5c17ceb95babc72d95fdf2c2516eaece6d189d75/NextGen_Forcings_Engine_BMI).
-Building [patched PET](pet/README.md) requires a C/C++ toolchain, CMake,
-Make, curl and patch.
+Use Linux x86-64 with Bash, GNU tar, gzip, xz, sha256sum, curl and
+[micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html).
+These are enough to install and check the NOAA NextGen Forcings Engine.
+Allow about 2.5 GB of free space for its environment and package cache.
+The full run also requires Docker, the pinned NGIAB image and a C/C++
+toolchain, CMake, Make and patch to build [patched PET](pet/README.md).
 
 ### Prepare the inputs
 
 Run these commands from the repository root in the same Bash session.
-The archives include the weather, networks and initial states. The NOAA
-forcing engine is a separate installation. Set `NOAA_ENV` to the environment
-containing `bin/python` and `lib/esmf.mk`, and `NOAA_BMI` to the directory
-containing the `NextGen_Forcings_Engine/` Python package.
+The archives include the weather, networks and initial states.
 
 ```bash
-export NOAA_ENV=/path/to/engine
-export NOAA_BMI=/path/to/NextGen_Forcings_Engine_BMI
-
 example=./examples/clear-creek
 work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
 echo "$work"
@@ -43,7 +37,30 @@ The unpacker checks both SHA-256 digests and creates `$work/july-2021`.
 You can edit the extracted inputs without changing the archives. Save
 anything you want to keep outside `/tmp`.
 
+### Install and check NOAA rainfall
+
+The [installer](noaa/README.md) downloads the pinned engine from GitHub
+and creates a separate Python environment beside the case. The launcher
+finds both automatically. To [reuse an existing installation](noaa/README.md#reuse-an-installation),
+set the two paths there and skip the first command.
+
+```bash
+"$example/noaa/install.sh" "$work/noaa"
+"$example/run.sh" --check-noaa "$work/july-2021"
+```
+
+Look for `NOAA check passed` after two hours of simulated rainfall.
+The check runs on the host without Docker or PET.
+
 ### Build PET and run
+
+If the pinned NGIAB image is missing, fetch it once with
+
+```bash
+docker pull awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17
+```
+
+Build the corrected library and run the week with
 
 ```bash
 "$example/pet/build.sh" "$work/pet-build"

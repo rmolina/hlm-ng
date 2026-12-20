@@ -3,15 +3,20 @@
 # Use patched PET by default. The image stays unchanged.
 set -euo pipefail
 
-pet=patched
-if [[ ${1:-} == --bundled-pet ]]; then
-    pet=bundled
-    shift
-fi
-if [[ $# != 2 ]]; then
+usage() {
     echo "Usage: $0 [--bundled-pet] DATA_DIRECTORY NEW_OUTPUT_DIRECTORY" >&2
+    echo "       $0 --check-noaa DATA_DIRECTORY" >&2
     exit 2
-fi
+}
+
+pet=patched
+check_noaa=false
+case ${1:-} in
+    --check-noaa)  [[ $# == 2 ]] || usage; check_noaa=true; shift ;;
+    --bundled-pet) [[ $# == 3 ]] || usage; pet=bundled; shift ;;
+    --*) usage ;;
+    *) [[ $# == 2 ]] || usage ;;
+esac
 
 # Resolve paths before switching to the new output directory.
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,13 +27,16 @@ image=awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30
 # The host processes AORC NetCDF files. It needs ESMF, but never runs wgrib2.
 # Look beside the case directory unless the user supplies other NOAA paths.
 noaa=$(dirname "$data")/noaa
-NOAA_ENV=$(realpath "${NOAA_ENV:-$noaa/engine}")
-NOAA_BMI=$(realpath "${NOAA_BMI:-$noaa/NextGen_Forcings_Engine_BMI}")
+NOAA_ENV=$(realpath -m "${NOAA_ENV:-$noaa/engine}")
+NOAA_BMI=$(realpath -m "${NOAA_BMI:-$noaa/NextGen_Forcings_Engine_BMI}")
 export ESMFMKFILE="$NOAA_ENV/lib/esmf.mk" WGRIB2=/usr/bin/false
-export PYTHONPATH="$NOAA_BMI" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TZ=UTC
+export PYTHONPATH="$NOAA_BMI" PYTHONNOUSERSITE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TZ=UTC
 if [[ ! -x $NOAA_ENV/bin/python || ! -f $ESMFMKFILE || ! -d $NOAA_BMI/NextGen_Forcings_Engine ]]; then
-    echo "Set NOAA_ENV and NOAA_BMI to the NOAA environment and BMI source directories." >&2
+    echo "See $here/noaa/README.md to install NOAA or set NOAA_ENV and NOAA_BMI." >&2
     exit 1
+fi
+if $check_noaa; then
+    exec "$NOAA_ENV/bin/python" -B "$here/forcing.py" "$data" --check
 fi
 for input in fabric.gpkg forcings.nc channels.csv mapping.npz config.yml mesh.nc; do
     if [[ ! -f $data/$input ]]; then echo "Missing $data/$input" >&2; exit 1; fi
