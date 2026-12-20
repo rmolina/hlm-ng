@@ -81,7 +81,7 @@ wheels = [
 
 [[package]]
 name = "hlm-models"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 source = { editable = "packages/hlm-models" }
 dependencies = [
     { name = "hlm-ng" },
@@ -92,7 +92,7 @@ requires-dist = [{ name = "hlm-ng", editable = "packages/hlm-ng" }]
 
 [[package]]
 name = "hlm-ng"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 source = { editable = "packages/hlm-ng" }
 
 [[package]]

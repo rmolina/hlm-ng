@@ -1,9 +1,9 @@
 [project]
 name = "hlm-models"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 description = "HLM formulations for the hlm-ng framework"
 requires-python = ">=3.11"
-dependencies = ["hlm-ng>=0.1.0.dev0"]
+dependencies = ["hlm-ng>=0.1.0.dev1"]
 
 [tool.uv.sources]
 hlm-ng = { workspace = true }
