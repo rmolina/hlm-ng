@@ -73,7 +73,14 @@ def solve_link(
     # A long adaptive step can overshoot a nearly dry store even when its
     # local error estimate passes. Retry this link from the same initial
     # conditions with a smaller step limit before rejecting the interval.
-    for max_step in (inf, duration / 64):
+    # Near complete depletion, the ET rate can change abruptly within
+    # even a short step. Tighten depth accuracy only if both attempts
+    # fail the same nonnegativity check.
+    for max_step, depth_atol in (
+        (inf, 1e-14),
+        (duration / 64, 1e-14),
+        (duration / 64, 1e-16),
+    ):
         result = solve_ivp(
             rhs,
             (0.0, duration),
@@ -81,7 +88,7 @@ def solve_link(
             method="RK45",
             dense_output=isinstance(channel, Channel),
             rtol=1e-8,
-            atol=[1e-14] * len(names) + [1e-14, 1e-9, 1e-9],
+            atol=[depth_atol] * (len(names) + 1) + [1e-9, 1e-9],
             max_step=max_step,
         )
         if not result.success:

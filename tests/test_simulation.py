@@ -31,6 +31,77 @@ def confluence(bypass: bool = False) -> Network:
 
 
 class SimulationTests(unittest.TestCase):
+    def test_dry_start_with_depletion_below_a_confluence(self) -> None:
+        # Clear Creek, 1 June 2020. Keep both parent trajectories because
+        # the channel also affects RK45 step selection on the drying link.
+        records = (
+            # ID, downstream ID, area (m²), length (m), third-hour rain (m/s)
+            (
+                252438696,
+                252445722,
+                192602.79196247712,
+                440.9902079654249,
+                1.2416861491813028e-7,
+            ),
+            (
+                252439704,
+                252445722,
+                211862.67783682584,
+                418.3262933610755,
+                1.3292408828155736e-7,
+            ),
+            (
+                252445722,
+                None,
+                19261.197059025835,
+                93.25029247064074,
+                1.275177283468653e-7,
+            ),
+        )
+        network = Network(
+            [
+                Link(
+                    id=k,
+                    downstream=to,
+                    geometry=Geometry(area_m2=area, length_m=length),
+                )
+                for k, to, area, length, _ in records
+            ]
+        )
+        sim = Simulation(
+            model=Hlm252, network=network, parameters=Parameters(), states=States()
+        )
+        pet = (
+            3.8137072133004385e-8,
+            5.599863611575541e-8,
+            6.403349270710325e-8,
+            7.196149651285975e-8,
+        )
+        for hour, rate in enumerate(pet):
+            inputs: dict[LinkId, Forcings] = {
+                k: Forcings(precipitation=rain if hour == 2 else 0, potential_et=rate)
+                for k, _, _, _, rain in records
+            }
+            rain_m3 = sum(
+                inputs[k].precipitation * link.geometry.area_m2 * 3600
+                for k, link in network.links.items()
+            )
+            before = sim.storage_m3
+            step = sim.advance(forcings=inputs, duration=3600)
+            self.assertEqual(step.time_s, 3600 * (hour + 1))
+            self.assertAlmostEqual(
+                before + rain_m3,
+                sim.storage_m3 + step.export_m3 + step.evaporation_m3,
+                delta=1e-8,
+            )
+            for s in step.states.values():
+                self.assertGreaterEqual(min(s.pond, s.topsoil, s.subsurface), 0)
+            self.assertGreaterEqual(min(step.channel_volumes.values()), 0)
+            if hour == 2:
+                self.assertGreater(step.channel_volumes[252445722], 0)
+        end = sim.states[252445722]
+        self.assertLess(max(end.pond, end.topsoil, end.subsurface), 1e-12)
+
     def test_four_hours_against_clear_creek_implementation(self) -> None:
         # Hourly outlet volumes from the original runoff/hlm252.py with
         # two wet hours followed by two dry hours on this confluence.
