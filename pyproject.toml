@@ -2,7 +2,7 @@
 members = ["packages/*"]
 
 [dependency-groups]
-dev = ["mypy>=1.16"]
+dev = ["mypy>=1.16", "scipy-stubs>=1.15"]
 
 [tool.mypy]
 python_version = "3.11"

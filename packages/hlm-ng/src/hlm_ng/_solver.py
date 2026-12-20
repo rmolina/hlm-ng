@@ -1,0 +1,114 @@
+"""Private single-interval integration for storage-based HLM routing."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from math import fsum, isfinite
+from typing import Generic, TypeVar
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.integrate import solve_ivp
+
+from .model import HlmModel
+from .routing import Bypass, Channel
+from .units import Duration, Volume
+
+P = TypeVar("P")
+S = TypeVar("S")
+F = TypeVar("F")
+
+
+@dataclass(frozen=True, slots=True)
+class LinkResult(Generic[S]):
+    states: S
+    volume: Volume
+    export: Volume
+    evaporation: Volume
+    # Cumulative exported water since the start of this interval.
+    trajectory: Callable[[Duration], Volume] | None
+
+
+def solve_link(
+    model: type[HlmModel[P, S, F]],
+    names: tuple[str, ...],
+    states: S,
+    params: P,
+    forcings: F,
+    channel: Channel | Bypass,
+    volume: Volume,
+    parents: Sequence[LinkResult[S]],
+    duration: Duration,
+) -> LinkResult[S]:
+    """Advance one link after all immediate upstream trajectories are ready."""
+    geometry = channel.geometry
+    area = geometry.area_m2
+    state_type = type(states)
+
+    def unpack(y: NDArray[np.float64]) -> S:
+        # Construct by name so that keyword-only state records also work.
+        return state_type(**{name: float(y[i]) for i, name in enumerate(names)})
+
+    # Integrate ET depth, local runoff volume and channel export alongside
+    # the land stores. This requires no model-specific precipitation field.
+    initial = [float(getattr(states, name)) for name in names] + [0.0, 0.0, 0.0]
+    upstream = [p.trajectory for p in parents if p.trajectory is not None]
+
+    def rhs(t: float, y: NDArray[np.float64]) -> list[float]:
+        land = model.equations(unpack(y), params, forcings, geometry)
+        if (
+            not isfinite(land.runoff)
+            or not isfinite(land.actual_et)
+            or min(land.runoff, land.actual_et) < 0
+        ):
+            raise ValueError("Expected finite, nonnegative runoff and actual ET")
+        q = 0.0
+        if isinstance(channel, Channel):
+            inflow = fsum(history(t) for history in upstream)
+            q = channel.discharge(volume + inflow + y[-2] - y[-1])
+        derivatives = [float(getattr(land.derivatives, name)) for name in names]
+        if not all(map(isfinite, derivatives)):
+            raise ValueError("Nonfinite storage derivative")
+        return [*derivatives, land.actual_et, land.runoff * area, q]
+
+    result = solve_ivp(
+        rhs,
+        (0.0, duration),
+        initial,
+        method="RK45",
+        dense_output=isinstance(channel, Channel),
+        rtol=1e-8,
+        atol=[1e-14] * len(names) + [1e-14, 1e-9, 1e-9],
+    )
+    if not result.success:
+        raise RuntimeError(result.message)
+    end = result.y[:, -1].copy()
+    if not np.isfinite(end).all() or end[:-2].min() < -1e-12:
+        raise RuntimeError("Invalid final land storage or evaporation")
+    # Return roundoff-sized deficits to zero without creating water.
+    depths = end[:-2]  # stores and ET are all in metres
+    if depths.min() < 0:
+        deficit = -depths[depths < 0].sum()
+        depths[depths < 0] = 0.0
+        i = depths.argmax()
+        depths[i] = max(0.0, depths[i] - deficit)
+
+    et = float(end[-3]) * area
+    local = float(end[-2])
+    incoming = fsum(p.export for p in parents)
+    if isinstance(channel, Bypass):
+        export = channel.export_volume(
+            runoff_depth=local / area, upstream_volume=incoming
+        )
+        return LinkResult(unpack(end), 0.0, export, et, None)
+
+    export = float(end[-1])
+    remaining = volume + incoming + local - export
+    if remaining < -1e-8 or export < 0:
+        raise RuntimeError("Invalid final channel storage or export")
+    dense = result.sol
+    assert dense is not None
+
+    def trajectory(t: Duration) -> Volume:
+        return float(dense(t)[-1])
+
+    return LinkResult(unpack(end), max(remaining, 0.0), export, et, trajectory)

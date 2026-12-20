@@ -1,8 +1,9 @@
 [project]
 name = "hlm-ng"
-version = "0.1.0.dev4"
+version = "0.1.0.dev5"
 description = "Shared framework for hillslope–link models"
 requires-python = ">=3.11"
+dependencies = ["numpy>=1.26.4", "scipy>=1.15"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
