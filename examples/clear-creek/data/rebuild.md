@@ -43,3 +43,52 @@ the spatial rainfall field.
 
 Use `"$work/weather"` as the data directory in the
 [run instructions](../README.md), with a new results directory.
+
+## Networks and rainfall mesh from Hydrography90m
+
+**Optional large download.** Clear Creek lies in tile `h08v04` (100°W to
+80°W, 25°N to 45°N). The two original vector layers total **15.0 GB**.
+The [domain archive](README.md) contains the derived networks and mesh.
+It omits the source tile. Review the [source and noncommercial use
+terms](README.md#sources-and-changes) before downloading.
+
+Choose a persistent directory on a drive with enough space. The downloader
+uses curl and GNU stat. Run it again to resume an interrupted download.
+It checks the file sizes published by the [Hydrography90m server](https://hydrography.org/hydrography90m/hydrography90m_layers/#tile-map).
+
+```bash
+tiles=/path/to/large/drive/hydrography90m
+"$example/data/fetch_h90m.sh" "$tiles"
+segments="$tiles/order_vect_segment_h08v04.gpkg"
+polygons="$tiles/sub_catchment_h08v04.gpkg"
+```
+
+If you already have the original EPSG:4326 stream and subcatchment layers
+or regional subsets covering the entire basin, skip the download and set
+`segments` and `polygons` to those files. Use the original `stream` and
+`next_stream` attributes for links and `ID` for subcatchments.
+
+```bash
+uv sync --locked --all-packages --group geo
+.venv/bin/python -m examples.clear-creek.data.rebuild_domain \
+    "$work/base" "$work/domain" --segments "$segments" --polygons "$polygons"
+```
+
+The script selects whole features in a window around Clear Creek and calls
+the [watershed tools](../../../tools/README.md) with outlet `252475551`
+and a 90 m channel buffer. It assigns 1,653 hillslopes to 34 divides,
+reserves 434 links for t-route and builds the 38,242-triangle NOAA mesh.
+
+The tile describes geometry and connectivity. The 12 July water stores
+and channel conditions came from an earlier simulation. The script checks
+the exported networks and the order of the restart IDs against the base
+case before attaching those states. A mismatch stops the build. It reuses
+the base hydrofabric, t-route restart, PET configurations and weather.
+
+To regenerate **both** inputs, use `"$work/weather"` in place of
+`"$work/base"` in the domain command. With the [runtime and PET environment
+configured](../README.md), run the resulting case with
+
+```bash
+"$example/run.sh" "$work/domain" "$work/results"
+```
