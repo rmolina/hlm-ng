@@ -79,6 +79,40 @@ We retain that convention. We also bound melt from below at zero, which
 changes the prototype when a negative temperature meets a negative melt
 threshold.
 
+## Inspect physical units
+
+Call `units()` on a model class without constructing inputs or evaluating
+its equations. The returned dictionary groups fields by their role.
+
+```python
+from hlm_models.model252 import Hlm252
+
+units = Hlm252.units()
+print(units["states"]["pond"])  # m
+print(units["derivatives"]["pond"])  # m s-1
+print(units["forcings"]["precipitation"])  # m s-1
+print(units["parameters"]["k_3"])  # s-1
+print(units["rates"]["runoff"])  # m s-1
+print(units["geometry"]["area_m2"])  # m2
+```
+
+Model authors annotate dataclass fields with aliases from
+[`hlm_ng.units`](packages/hlm-ng/src/hlm_ng/units.py). For example,
+`pond: Depth = 0.0` declares both the stored depth and the corresponding
+derivative unit. The same field names appear in `States` and
+`Rates.derivatives`. Use the appropriate group above when reading units.
+
+To define a custom quantity, use Python's `Annotated` with one `Units`
+annotation. For a state, include `per_second` to specify the derivative
+unit explicitly. For example, `Annotated[float, Units("m3", per_second="m3 s-1")]`
+describes a volume. Dimensionless values use `"1"`. Model 400 uses
+`degC` for air temperature and `m s-1 K-1` for melt per degree of
+temperature difference.
+
+These annotations describe ordinary numerical values. They perform no
+conversion or dimensional checks on arithmetic. The model reports its
+internal units independently of any BMI variable names or grids.
+
 ## Implementation order
 
 1. Review the shared interface against both formulations.
