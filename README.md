@@ -1,13 +1,14 @@
 # HLM for NextGen
 
 This Python 3.11 workspace separates the reusable software from the Clear
-Creek research runs. Model 252 and Model 400 currently evaluate the
-instantaneous water balance of one hillslope. Time integration, channel
-routing and the NextGen interface are planned.
+Creek research runs. Model 252 and Model 400 evaluate the instantaneous
+water balance of one hillslope. The routing module computes discharge
+and the change in channel storage for one link. Network traversal,
+time integration and the NextGen interface are planned.
 
 | Path | Purpose |
 | --- | --- |
-| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, hillslope geometry and output rates |
+| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units and channel routing |
 | [packages/hlm-models](packages/hlm-models/src/hlm_models/) | Model 252 and Model 400 formulations that use the framework |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/clear-creek](examples/clear-creek/) | Plan for the later NGIAB demonstration |
@@ -79,6 +80,72 @@ We retain that convention. We also bound melt from below at zero, which
 changes the prototype when a negative temperature meets a negative melt
 threshold.
 
+## Route runoff through one link
+
+Both formulations return a local runoff rate. The channel uses the
+**local hillslope area** to convert that rate to lateral inflow. The HLM
+power law uses the **total contributing area** of the link, including its
+upstream hillslopes within the same domain. In a divide simulation this
+area stops at the divide boundary.
+
+```python
+from hlm_ng import Geometry
+from hlm_ng.routing import Channel, PowerLawRouting
+
+channel = Channel(
+    geometry=Geometry(area_m2=200_000, length_m=320),
+    drainage_area_m2=1_400_000,
+    routing=PowerLawRouting(v_0=0.33, lambda_1=0.2, lambda_2=-0.1),
+)
+flow = channel.rates(volume=850.0, runoff=5e-6, upstream=3.0)
+print(flow.discharge)     # about 0.813 m³/s
+print(flow.storage_rate)  # about 3.187 m³/s
+```
+
+Here 1 m³/s arrives from the hillslope and 3 m³/s from upstream.
+Pass `rates.runoff` from the hillslope example in place of `5e-6` to
+couple the two. A dry channel can fill from either source while its
+discharge starts at zero.
+
+The solver supplies the current water volume and advances time. Calling
+`channel.discharge(volume)` evaluates only the storage law. For volume
+`V` in m³, length `L` in metres and contributing area `A` in km², the
+Clear Creek law gives
+
+```text
+Q = (v_0 * A**lambda_2 * V / L)**(1 / (1 - lambda_1))
+```
+
+The caller supplies both areas in m². `PowerLawRouting.prepare` converts
+the contributing area to km² once per link.
+
+### Supply another storage law
+
+Implement `Routing.prepare` to return a function of positive channel
+volume. The framework handles dry channels and the water balance. A
+linear reservoir with a one-hour residence time can use the same channel
+interface by passing `routing=LinearReservoir(3600.0)`.
+
+```python
+from dataclasses import dataclass
+from hlm_ng import Geometry
+from hlm_ng.routing import Outflow, Routing
+from hlm_ng.units import Area, Duration
+
+@dataclass(frozen=True)
+class LinearReservoir(Routing):
+    residence_time: Duration
+
+    def prepare(self, geometry: Geometry, *, drainage_area_m2: Area) -> Outflow:
+        if self.residence_time <= 0:
+            raise ValueError("Residence time must be positive")
+        return lambda volume: volume / self.residence_time
+```
+
+This interface covers laws where current storage determines discharge
+for a fixed link. A reach that passes all inflow directly to t-route
+requires a separate bypass in the network solver.
+
 ## Inspect physical units
 
 Call `units()` on a model class without constructing inputs or evaluating
@@ -115,7 +182,7 @@ internal units independently of any BMI variable names or grids.
 
 ## Implementation order
 
-1. Review the shared interface against both formulations.
+1. Define the link network, contributing areas and routing bypasses.
 2. Check the SciPy solver on one hillslope and a branching network. Compare
    Model 252 states, water balances and outlet volumes with the reference.
 3. Benchmark acceleration while keeping one source for the equations.
