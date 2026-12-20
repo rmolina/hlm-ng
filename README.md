@@ -1,17 +1,17 @@
 # HLM for NextGen
 
 This Python 3.11 workspace separates the reusable software from the Clear
-Creek research runs. Model 252 and Model 400 evaluate the instantaneous
-water balance of one hillslope. The routing module computes discharge
-and the change in channel storage for one link. The network supplies
-upstream connections, contributing areas and channel bypasses. Time
-integration and the NextGen interface are planned.
+Creek research runs. A simulation advances Model 252 or Model 400 on a
+single-outlet network to an externally requested time. It returns the
+water volume exported over the interval and the final state of every
+link. A future BMI adapter will connect this interface to NextGen.
 
 | Path | Purpose |
 | --- | --- |
-| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units, networks and channel routing |
+| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units, networks, channel routing and time integration |
 | [packages/hlm-models](packages/hlm-models/src/hlm_models/) | Model 252 and Model 400 formulations that use the framework |
 | [tests](tests/) | Checks that run without NextGen or external study data |
+| [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
 | [examples/clear-creek](examples/clear-creek/) | Plan for the later NGIAB demonstration |
 
 The dependency runs from `hlm_models` to `hlm_ng`. A third-party author
@@ -33,6 +33,60 @@ uv build --all-packages
 
 The tests cover imports, typing metadata, reference rates and local water
 balances. Build products go to `dist/` and stay outside version control.
+
+## Run a simulation
+
+Try the synthetic storm from the workspace root.
+
+```sh
+uv run --locked --all-packages python examples/confluence.py
+```
+
+For the smallest possible divide, use a single link and leave its channel
+routing to the receiving model.
+
+```python
+from hlm_models.model252 import Forcings, Hlm252, Parameters, States
+from hlm_ng import Geometry, Simulation
+from hlm_ng.network import Link, Network
+
+geometry = Geometry(area_m2=200_000, length_m=320)
+link = Link(id=1, downstream=None, geometry=geometry, bypass=True)
+sim = Simulation(
+    model=Hlm252,
+    network=Network([link]),
+    parameters=Parameters(),
+    states=States(),
+)
+step = sim.advance(
+    forcings=Forcings(precipitation=1e-6, potential_et=2e-7),
+    duration=3600,
+)
+print(step.export_m3, step.mean_discharge_m3_s)
+print(step.runoff_depth(area_m2=200_000))
+```
+
+Supply one record per domain or a mapping keyed by every link ID for
+parameters, initial states and forcings. Each call holds the supplied
+rates constant for `duration` seconds. The default routing law is
+`PowerLawRouting()`. A bypassed link still generates local runoff.
+
+The outlet discharge is an interval mean. To supply a depth to NextGen,
+pass the hydrofabric divide area to `runoff_depth`, even if the assigned
+hillslopes have a different total area. Multiplying by that same area
+recovers the exported volume.
+
+The simulation retains the last successful interval if any link fails.
+To start a new run from a previous result, pass `states=step.states`
+and `channel_volumes=step.channel_volumes` to the constructor with the
+same link IDs. Elapsed time starts at zero for the new run. The caller
+must resume the forcing series at the corresponding instant.
+
+The reference implementation uses SciPy RK45 internally. Each link
+takes adaptive steps, passing its cumulative exported volume to the
+next link through continuous interpolation. The current implementation
+assumes immutable dataclass records and nonnegative land stores expressed
+as depths in metres. It tracks channel volume separately in cubic metres.
 
 ## Evaluate one hillslope
 
@@ -234,8 +288,6 @@ internal units independently of any BMI variable names or grids.
 
 ## Implementation order
 
-1. Implement the SciPy solver for one hillslope and a branching network. Compare
-   Model 252 states, water balances and outlet volumes with the reference.
-2. Benchmark acceleration while keeping one source for the equations.
-3. Once the numerical core is tested, add the BMI adapter and the Clear
-   Creek demonstration.
+1. Extend numerical comparisons to longer Clear Creek runs.
+2. Add the BMI adapter and the Clear Creek demonstration.
+3. Benchmark optimizations behind the same simulation interface.

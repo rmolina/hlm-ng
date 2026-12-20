@@ -7,4 +7,4 @@ dev = ["mypy>=1.16", "scipy-stubs>=1.15"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["packages", "tests"]
+files = ["packages", "tests", "examples"]
