@@ -1,0 +1,58 @@
+log_parameters:
+  showtiming: true
+  log_level: INFO
+network_topology_parameters:
+  supernetwork_parameters:
+    geo_file_path: ./data/fabric.gpkg
+    columns:
+      key: id
+      downstream: toid
+      dx: Length_m
+      n: n
+      ncc: nCC
+      s0: So
+      bw: BtmWdth
+      waterbody: WaterbodyID
+      gages: gage
+      tw: TopWdth
+      twcc: TopWdthCC
+      musk: MusK
+      musx: MusX
+      cs: ChSlp
+      alt: alt
+  waterbody_parameters:
+    break_network_at_waterbodies: false
+compute_parameters:
+  parallel_compute_method: by-subnetwork-jit-clustered
+  compute_kernel: V02-structured
+  assume_short_ts: true
+  subnetwork_target_size: 50
+  cpu_pool: 8
+  restart_parameters:
+    lite_channel_restart_file: ./outputs/channel_restart_202107120000
+  forcing_parameters:
+    qts_subdivisions: 12
+    dt: 300
+    qlat_input_folder: ./outputs/ngen/
+    qlat_file_pattern_filter: nex-*
+    nts: 2016
+    max_loop_size: 2016
+  data_assimilation_parameters:
+    streamflow_da:
+      streamflow_nudging: false
+      diffusive_streamflow_nudging: false
+    reservoir_da:
+      reservoir_persistence_da:
+        reservoir_persistence_usgs: false
+        reservoir_persistence_usace: false
+      reservoir_rfc_da:
+        reservoir_rfc_forecasts: false
+        reservoir_rfc_forecasts_time_series_path: rfc_timeseries/
+        reservoir_rfc_forecasts_lookback_hours: 28
+        reservoir_rfc_forecasts_offset_hours: 28
+output_parameters:
+  stream_output:
+    stream_output_directory: outputs/troute/
+    stream_output_time: -1
+    stream_output_type: .nc
+    stream_output_internal_frequency: 60
