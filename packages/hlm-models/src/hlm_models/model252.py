@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng.units import Depth, DepthRate, Dimensionless, Frequency, Velocity
 
 from ._validation import finite, nonnegative
 
@@ -11,14 +12,14 @@ from ._validation import finite, nonnegative
 class Parameters:
     """Land coefficients in metres and seconds. Channel routing is separate."""
 
-    v_h: float = 0.02  # Surface velocity (m/s)
-    k_3: float = 2.0425e-6 / 60  # Subsurface drainage rate (1/s)
-    k_i_factor: float = 0.02  # Ratio of percolation to surface drainage rates
-    h_b: float = 0.5  # Total soil depth (m)
-    s_l: float = 0.1  # Topsoil depth (m)
-    a: float = 0.0
-    b: float = 99.0
-    exponent: float = 3.0
+    v_h: Velocity = 0.02  # Surface velocity
+    k_3: Frequency = 2.0425e-6 / 60  # Subsurface drainage rate
+    k_i_factor: Dimensionless = 0.02  # Ratio of percolation to surface drainage rates
+    h_b: Depth = 0.5  # Total soil depth
+    s_l: Depth = 0.1  # Topsoil depth
+    a: Dimensionless = 0.0
+    b: Dimensionless = 99.0
+    exponent: Dimensionless = 3.0
 
     def __post_init__(self) -> None:
         nonnegative(k_3=self.k_3, k_i_factor=self.k_i_factor, a=self.a, b=self.b)
@@ -33,17 +34,17 @@ class Parameters:
 class States:
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
-    pond: float = 0.0
-    topsoil: float = 0.0
-    subsurface: float = 0.0
+    pond: Depth = 0.0
+    topsoil: Depth = 0.0
+    subsurface: Depth = 0.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Forcings:
     """Precipitation and potential evapotranspiration rates (m/s)."""
 
-    precipitation: float
-    potential_et: float
+    precipitation: DepthRate
+    potential_et: DepthRate
 
     def __post_init__(self) -> None:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)

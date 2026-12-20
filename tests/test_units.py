@@ -1,0 +1,34 @@
+"""Unit discovery across formulations with different states and forcings."""
+
+import unittest
+
+from hlm_models.model252 import Hlm252
+from hlm_models.model400 import Hlm400
+
+
+class UnitsTests(unittest.TestCase):
+    def test_water_stores_and_rates(self) -> None:
+        for model in (Hlm252, Hlm400):
+            with self.subTest(model=model.__name__):
+                units = model.units()
+                self.assertEqual(units["states"].keys(), units["derivatives"].keys())
+                self.assertEqual(set(units["states"].values()), {"m"})
+                self.assertEqual(set(units["derivatives"].values()), {"m s-1"})
+                self.assertEqual(units["forcings"]["precipitation"], "m s-1")
+                self.assertEqual(units["forcings"]["potential_et"], "m s-1")
+                self.assertEqual(units["rates"]["runoff"], "m s-1")
+
+    def test_model252(self) -> None:
+        units = Hlm252.units()
+        self.assertEqual(units["states"]["pond"], "m")
+        self.assertEqual(units["parameters"]["v_h"], "m s-1")
+        self.assertEqual(units["parameters"]["k_3"], "s-1")
+        self.assertEqual(units["parameters"]["k_i_factor"], "1")
+
+    def test_model400(self) -> None:
+        units = Hlm400.units()
+        self.assertEqual(units["states"]["snow"], "m")
+        self.assertEqual(units["forcings"]["temperature"], "degC")
+        self.assertEqual(units["forcings"]["frozen_ground"], "1")
+        self.assertEqual(units["parameters"]["melt_factor"], "m s-1 K-1")
+        self.assertEqual(units["parameters"]["interflow_time"], "s")

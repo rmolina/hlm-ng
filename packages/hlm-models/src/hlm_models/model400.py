@@ -1,10 +1,14 @@
 """Model 400 land rates following the ifc-hlm prototype at eaec439."""
 
 from dataclasses import dataclass
+from typing import Annotated
 
 from hlm_ng import Geometry, HlmModel, Rates
+from hlm_ng.units import Depth, DepthRate, Duration, Flag, Temperature, Units, Velocity
 
 from ._validation import finite, nonnegative
+
+MeltFactor = Annotated[float, Units("m s-1 K-1")]
 
 # The reference compares stored depths with one minute of flux. Keep
 # this process timescale independent of the solver's choice of step.
@@ -15,14 +19,14 @@ _MINUTE = 60.0
 class Parameters:
     """Land coefficients in metres, seconds and degrees Celsius."""
 
-    static_capacity: float  # m
-    infiltration: float  # m/s
-    percolation: float  # m/s
-    surface_velocity: float  # m/s
-    interflow_time: float  # s
-    baseflow_time: float  # s
-    melt_factor: float  # m/s per degree Celsius
-    temperature_threshold: float  # degrees Celsius
+    static_capacity: Depth
+    infiltration: DepthRate
+    percolation: DepthRate
+    surface_velocity: Velocity
+    interflow_time: Duration
+    baseflow_time: Duration
+    melt_factor: MeltFactor
+    temperature_threshold: Temperature
 
     def __post_init__(self) -> None:
         nonnegative(
@@ -41,11 +45,11 @@ class Parameters:
 class States:
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
-    static: float = 0.0
-    surface: float = 0.0
-    gravitational: float = 0.0
-    aquifer: float = 0.0
-    snow: float = 0.0
+    static: Depth = 0.0
+    surface: Depth = 0.0
+    gravitational: Depth = 0.0
+    aquifer: Depth = 0.0
+    snow: Depth = 0.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -55,10 +59,10 @@ class Forcings:
     As in the prototype, exactly zero disables snow accumulation and melt.
     """
 
-    precipitation: float
-    potential_et: float
-    temperature: float
-    frozen_ground: bool
+    precipitation: DepthRate
+    potential_et: DepthRate
+    temperature: Temperature
+    frozen_ground: Flag
 
     def __post_init__(self) -> None:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)
