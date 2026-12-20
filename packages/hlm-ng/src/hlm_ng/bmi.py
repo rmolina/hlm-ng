@@ -1,0 +1,234 @@
+"""BMI adapter for one local HLM network driven by NextGen."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from math import isclose, isfinite
+from pathlib import Path
+from sys import float_info
+from typing import Generic, Literal, TypeVar, get_type_hints
+
+import numpy as np
+
+from ._bmi_config import Config
+from ._bmi_data import BmiData, Variable
+from .model import HlmModel
+from .network import LinkId
+from .routing import PowerLawRouting
+from .simulation import Simulation
+
+P = TypeVar("P")
+S = TypeVar("S")
+F = TypeVar("F")
+
+RUNOFF = "land_surface_water__runoff_depth"
+CHANNEL = "channel_volume"
+
+
+@dataclass(frozen=True, slots=True)
+class Input:
+    """External name and default spatial support for one model forcing."""
+
+    name: str
+    grid: Literal["hillslope", "divide"] = "hillslope"
+
+
+class BmiHlm(BmiData, Generic[P, S, F]):
+    """Bind a model class and its forcing names. NextGen constructs with no arguments."""
+
+    model: type[HlmModel[P, S, F]]
+    inputs: Mapping[str, Input] = {}
+
+    def __init__(self) -> None:
+        self._variables = {}
+        self._simulation: Simulation[P, S, F] | None = None
+
+    @property
+    def link_ids(self) -> tuple[LinkId, ...]:
+        """IDs in the exact order used by every hillslope array."""
+        self._active()
+        return tuple(self._network.links)
+
+    @property
+    def divide_id(self) -> str:
+        self._active()
+        return self._divide_id
+
+    def get_component_name(self) -> str:
+        return self.model.__name__
+
+    def initialize(self, config_file: str) -> None:
+        if self._simulation is not None:
+            raise RuntimeError("Finalize before reinitializing")
+        cfg = Config.read(Path(config_file))
+        self._network, self._coords = cfg.domain()
+        self._count = len(self._network.links)
+        self._divide_id = cfg.divide_id
+        self._area = cfg.divide_area_m2
+        self._dt = float(cfg.timestep_s)
+        self._steps = 0
+        records = get_type_hints(self.model.equations)
+        self._parameters: type[P] = records["params"]
+        self._states: type[S] = records["states"]
+        self._forcings: type[F] = records["forcings"]
+        types = get_type_hints(self._forcings)
+        self._flags = {key for key, hint in types.items() if hint is bool}
+        units = self.model.units()
+        routing = PowerLawRouting(**cfg.routing)
+        params = self._parameters(**cfg.parameters)
+        states, volumes = cfg.initial(self._network, self._states)
+        variables: dict[str, Variable] = {}
+
+        def register(name: str, unit: str, grid: int, values: list[float]) -> None:
+            if not name or name in variables:
+                raise ValueError(f"Empty or duplicate BMI name: {name!r}")
+            variables[name] = Variable(np.asarray(values, dtype=np.float64), unit, grid)
+
+        configured = self.inputs.keys() | cfg.forcing_grids.keys()
+        unknown = configured - units["forcings"].keys()
+        if unknown:
+            raise ValueError(f"Unknown forcing fields: {unknown}")
+        self._names = {}
+        for field, unit in units["forcings"].items():
+            spec = self.inputs.get(field, Input(field))
+            grid = cfg.forcing_grids.get(field, spec.grid)
+            if grid not in ("divide", "hillslope"):
+                raise ValueError(f"Unknown forcing grid for {field}: {grid}")
+            self._names[field] = spec.name
+            index = int(grid == "hillslope")
+            register(spec.name, unit, index, [np.nan] * self.get_grid_size(index))
+
+        self._land_keys = tuple(units["parameters"])
+        self._routing_keys = tuple(routing.units())
+        self._state_keys = tuple(units["states"])
+        for key, unit in units["parameters"].items():
+            register(key, unit, 0, [getattr(params, key)])
+        for key, unit in routing.units().items():
+            register(key, unit, 0, [getattr(routing, key)])
+        for key, unit in units["states"].items():
+            register(
+                key, unit, 1, [getattr(states[k], key) for k in self._network.links]
+            )
+        register(CHANNEL, "m3", 1, [volumes[k] for k in self._network.links])
+        self._runoff = np.zeros(1)
+        output = self._runoff.view()
+        output.flags.writeable = False
+        if RUNOFF in variables:
+            raise ValueError(f"Reserved name: {RUNOFF}")
+        variables[RUNOFF] = Variable(output, "m", 0)
+        self._simulation = Simulation(
+            model=self.model,
+            network=self._network,
+            parameters=params,
+            routing=routing,
+            states=states,
+            channel_volumes=volumes,
+        )
+        self._variables = variables
+
+    def finalize(self) -> None:
+        self._simulation = None
+        self._variables.clear()
+
+    def _active(self) -> Simulation[P, S, F]:
+        if self._simulation is None:
+            raise RuntimeError("Initialize the BMI before advancing")
+        return self._simulation
+
+    def _initial_simulation(self) -> Simulation[P, S, F]:
+        # NextGen applies model_params after initialize. Validate the complete
+        # parameter set together, independent of the order of BMI writes.
+        def record(keys: tuple[str, ...], i: int) -> dict[str, float]:
+            return {key: float(self.get_value_ptr(key)[i]) for key in keys}
+
+        params = self._parameters(**record(self._land_keys, 0))
+        routing = PowerLawRouting(**record(self._routing_keys, 0))
+        states = {
+            k: self._states(**record(self._state_keys, i))
+            for i, k in enumerate(self._network.links)
+        }
+        volumes = {
+            k: float(self.get_value_ptr(CHANNEL)[i])
+            for i, k in enumerate(self._network.links)
+        }
+        return Simulation(
+            model=self.model,
+            network=self._network,
+            parameters=params,
+            states=states,
+            routing=routing,
+            channel_volumes=volumes,
+        )
+
+    def _inputs(self) -> dict[LinkId, F]:
+        rows: list[dict[str, float]] = [{} for _ in range(self._count)]
+        for key, name in self._names.items():
+            var = self._variables[name]
+            if not np.isfinite(var.values).all():
+                raise ValueError(f"Missing or nonfinite input: {name}")
+            for i, row in enumerate(rows):
+                value = float(var.values[i if var.grid else 0])
+                if key in self._flags:
+                    if value not in (0.0, 1.0):
+                        raise ValueError(f"{name} must be 0 or 1")
+                    row[key] = bool(value)
+                else:
+                    row[key] = value
+        return {k: self._forcings(**row) for k, row in zip(self._network.links, rows)}
+
+    def update(self) -> None:
+        sim = self._active()
+        forcings = self._inputs()
+        if not self._steps:
+            sim = self._initial_simulation()
+        step = sim.advance(forcings=forcings, duration=self._dt)
+        if not self._steps:
+            for key in (*self._land_keys, *self._routing_keys):
+                self.get_value_ptr(key).flags.writeable = False
+        self._simulation = sim
+        self._steps += 1
+        self._runoff[0] = step.runoff_depth(area_m2=self._area)
+        for key in (*self._state_keys, CHANNEL):
+            values = self.get_value_ptr(key)
+            values.flags.writeable = True
+            for i, k in enumerate(self._network.links):
+                values[i] = (
+                    step.channel_volumes[k]
+                    if key == CHANNEL
+                    else getattr(step.states[k], key)
+                )
+            values.flags.writeable = False
+
+    def update_until(self, time: float) -> None:
+        """Advance whole intervals, holding the current forcings constant."""
+        now = self.get_current_time()
+        if not isfinite(time) or time < now:
+            raise ValueError("Expected a finite target at or after the current time")
+        target = round(time / self._dt)
+        if not isclose(time, target * self._dt, rel_tol=0, abs_tol=1e-9 * self._dt):
+            raise ValueError("Target must be a timestep boundary")
+        while self._steps < target:
+            self.update()
+
+    def get_current_time(self) -> float:
+        self._active()
+        return self._steps * self._dt
+
+    def get_start_time(self) -> float:
+        return 0.0
+
+    def get_end_time(self) -> float:
+        # The realization owns the run window.
+        return float_info.max
+
+    def get_time_step(self) -> float:
+        return self._dt
+
+    def get_time_units(self) -> str:
+        return "s"
+
+    # bmipy 2.0.1 annotates a tuple of exactly one name even for multiple inputs.
+    def get_input_var_names(self) -> tuple[str, ...]:  # type: ignore[override]
+        return tuple(self._names.values())
+
+    def get_output_var_names(self) -> tuple[str]:
+        return (RUNOFF,)

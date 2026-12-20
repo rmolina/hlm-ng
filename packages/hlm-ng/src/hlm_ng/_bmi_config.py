@@ -1,0 +1,126 @@
+"""Read a single prepared divide. No spatial data processing at initialization."""
+
+import json
+from dataclasses import dataclass, field
+from math import isfinite
+from pathlib import Path
+from typing import Any, TypeVar
+
+from .model import Geometry
+from .network import Link, LinkId, Network
+
+S = TypeVar("S")
+
+
+def _number(value: object, name: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+    ):
+        raise ValueError(f"Expected a finite number for {name}")
+    return float(value)
+
+
+def _object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object")
+    return value
+
+
+def _link(
+    *,
+    id: LinkId,
+    downstream: LinkId | None,
+    area_m2: float,
+    length_m: float,
+    bypass: bool = False,
+    x: float | None = None,
+    y: float | None = None,
+) -> Link:
+    if (x is None) != (y is None):
+        raise ValueError("Supply both x and y for each point")
+    return Link(
+        id=id,
+        downstream=downstream,
+        bypass=bypass,
+        geometry=Geometry(
+            area_m2=_number(area_m2, "area_m2"), length_m=_number(length_m, "length_m")
+        ),
+    )
+
+
+@dataclass(kw_only=True)
+class Config:
+    divide_id: str
+    divide_area_m2: float
+    network: dict[str, Any]
+    timestep_s: float = 3600.0
+    forcing_grids: dict[str, str] = field(default_factory=dict)
+    parameters: dict[str, float] = field(default_factory=dict)
+    routing: dict[str, float] = field(default_factory=dict)
+    initial_states: dict[str, float] | list[dict[str, Any]] = field(
+        default_factory=dict
+    )
+
+    @classmethod
+    def read(cls, path: Path) -> "Config":
+        data = _object(json.loads(path.read_text()))
+        for name in ("network", "parameters", "routing", "initial_states"):
+            source = data.get(name)
+            if isinstance(source, str):
+                data[name] = json.loads((path.parent / source).read_text())
+        cfg = cls(**data)
+        if not isinstance(cfg.divide_id, str) or not cfg.divide_id.strip():
+            raise ValueError("Expected a nonempty divide_id")
+        for key in ("divide_area_m2", "timestep_s"):
+            if _number(getattr(cfg, key), key) <= 0:
+                raise ValueError(f"{key} must be positive")
+        for group in (cfg.parameters, cfg.routing):
+            for key, value in _object(group).items():
+                _number(value, key)
+        _object(cfg.forcing_grids)
+        return cfg
+
+    def domain(self) -> tuple[Network, dict[str, list[float]]]:
+        data = _object(self.network)
+        if data.keys() != {"links"} or not isinstance(data["links"], list):
+            raise ValueError("Expected a network with a links list")
+        rows = data["links"]
+        network = Network(_link(**_object(row)) for row in rows)
+        coords = {}
+        if any("x" in row or "y" in row for row in rows):
+            for axis in ("x", "y"):
+                coords[axis] = [_number(row.get(axis), axis) for row in rows]
+        return network, coords
+
+    def initial(
+        self, network: Network, record: type[S]
+    ) -> tuple[dict[LinkId, S], dict[LinkId, float]]:
+        """Expand shared land states or align a complete set of restart rows by ID."""
+
+        def state(values: object) -> S:
+            return record(**{k: _number(v, k) for k, v in _object(values).items()})
+
+        if not isinstance(self.initial_states, list):
+            return (
+                dict.fromkeys(network.links, state(self.initial_states)),
+                dict.fromkeys(network.links, 0.0),
+            )
+        states, volumes = {}, {}
+        for row in self.initial_states:
+            keys = _object(row).keys()
+            if not {"id", "states"} <= keys <= {"id", "states", "channel_m3"}:
+                raise ValueError("Expected initial id, states and optional channel_m3")
+            key = row["id"]
+            if (
+                isinstance(key, bool)
+                or not isinstance(key, (int, str))
+                or key in states
+            ):
+                raise ValueError(f"Invalid or duplicate initial ID {key!r}")
+            states[key] = state(row["states"])
+            volumes[key] = _number(row.get("channel_m3", 0.0), "channel_m3")
+        if states.keys() != network.links.keys():
+            raise ValueError("Initial states must have exactly the network link IDs")
+        return states, volumes
