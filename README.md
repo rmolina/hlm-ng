@@ -3,12 +3,13 @@
 This Python 3.11 workspace separates the reusable software from the Clear
 Creek research runs. Model 252 and Model 400 evaluate the instantaneous
 water balance of one hillslope. The routing module computes discharge
-and the change in channel storage for one link. Network traversal,
-time integration and the NextGen interface are planned.
+and the change in channel storage for one link. The network supplies
+upstream connections, contributing areas and channel bypasses. Time
+integration and the NextGen interface are planned.
 
 | Path | Purpose |
 | --- | --- |
-| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units and channel routing |
+| [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units, networks and channel routing |
 | [packages/hlm-models](packages/hlm-models/src/hlm_models/) | Model 252 and Model 400 formulations that use the framework |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/clear-creek](examples/clear-creek/) | Plan for the later NGIAB demonstration |
@@ -143,8 +144,59 @@ class LinearReservoir(Routing):
 ```
 
 This interface covers laws where current storage determines discharge
-for a fixed link. A reach that passes all inflow directly to t-route
-requires a separate bypass in the network solver.
+for a fixed link. Use a bypass where another component handles routing.
+
+## Build a local network
+
+Create one [network](packages/hlm-ng/src/hlm_ng/network.py) per HLM
+domain. In this example two tributaries join a link reserved for
+t-route. All three hillslopes generate runoff. Only the tributaries
+store water in HLM channels.
+
+```python
+from hlm_ng import Geometry
+from hlm_ng.network import Link, LinkId, Network
+from hlm_ng.routing import PowerLawRouting
+
+tributary = Geometry(area_m2=200_000, length_m=320)
+outlet = Geometry(area_m2=100_000, length_m=150)
+network = Network(links=[
+    Link(id=30, downstream=None, geometry=outlet, bypass=True),
+    Link(id=10, downstream=30, geometry=tributary),
+    Link(id=20, downstream=30, geometry=tributary),
+])
+channels = network.channels(PowerLawRouting())
+
+print(tuple(network.links))           # (30, 10, 20) in input order
+print(network.order)                  # (10, 20, 30) upstream first
+print(network.upstream[30])           # (10, 20) immediate tributaries
+print(network.area_m2)                # 500000
+
+# Evaluate a single instant with the same runoff rate on every hillslope.
+volumes: dict[LinkId, float] = {10: 320.0, 20: 640.0, 30: 0.0}  # m³
+discharge: dict[LinkId, float] = {}
+for key in network.order:
+    inflow = sum(discharge[parent] for parent in network.upstream[key])
+    flow = channels[key].rates(volumes[key], runoff=1e-6, upstream=inflow)
+    discharge[key] = flow.discharge
+
+print(discharge[network.outlet])  # m³/s
+```
+
+Use unique integer or string IDs. Set `downstream=None` explicitly on
+the local outlet, including when the original stream continues into
+another divide. The network rejects unknown downstream IDs, cycles,
+duplicate IDs and multiple outlets. Keep the input order when matching
+forcing rows to links. Use `network.order` to evaluate each tributary
+before its downstream neighbor.
+
+Once a path enters a bypass, it must remain bypassed to the outlet.
+Each bypass adds its own hillslope runoff to upstream flows and holds
+zero channel volume. For integrated quantities, use
+`Bypass.export_volume(runoff_depth=..., upstream_volume=...)` with
+local runoff depth in metres and upstream water volume in cubic metres
+over the same interval. A single bypassed link represents a divide
+with no internal channel routing.
 
 ## Inspect physical units
 
@@ -182,9 +234,8 @@ internal units independently of any BMI variable names or grids.
 
 ## Implementation order
 
-1. Define the link network, contributing areas and routing bypasses.
-2. Check the SciPy solver on one hillslope and a branching network. Compare
+1. Implement the SciPy solver for one hillslope and a branching network. Compare
    Model 252 states, water balances and outlet volumes with the reference.
-3. Benchmark acceleration while keeping one source for the equations.
-4. Once the numerical core is tested, add the BMI adapter and the Clear
+2. Benchmark acceleration while keeping one source for the equations.
+3. Once the numerical core is tested, add the BMI adapter and the Clear
    Creek demonstration.
