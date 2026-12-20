@@ -1,0 +1,15 @@
+--- a/src/pet.c
++++ b/src/pet.c
+@@ -31,4 +31,6 @@
+ extern int run_pet(pet_model* model)
+ {
++  // AORC winds arrive at the configured height on every call.
++  const double input_height = model->pet_params.wind_speed_measurement_height_m;
+   if (model->bmi.verbose >2){
+     printf("Running the PET model \n");
+@@ -169,4 +171,5 @@
+   }
+
++  model->pet_params.wind_speed_measurement_height_m = input_height;
+   return 0;
+ }
