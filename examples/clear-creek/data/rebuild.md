@@ -2,19 +2,16 @@
 
 To reproduce the example, use the [two small archives](README.md). The optional
 workflows below create new, unpacked cases for the **same week**. They
-leave the original case and archives intact. Run from the repository root
-with [uv](https://docs.astral.sh/uv/) installed.
-
-```bash
-example=./examples/clear-creek
-work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
-"$example/data/unpack.sh" "$work/base"
-```
+leave the original case and archives intact. Install [uv](https://docs.astral.sh/uv/)
+and [prepare the inputs](../README.md#prepare-the-inputs) once. Continue
+from the repository root in the same shell. Both workflows use the
+unpacked case in `$work/july-2021`. You can rebuild the inputs before
+building PET or running the example.
 
 ## Weather from NOAA AORC
 
 ```bash
-uv run --no-project "$example/data/rebuild_weather.py" "$work/base" "$work/weather"
+uv run --no-project "$example/data/rebuild_weather.py" "$work/july-2021" "$work/weather"
 ```
 
 The script uses [NGIAB Data Preprocess 5.0.0](https://pypi.org/project/ngiab-data-preprocess/5.0.0/)
@@ -41,8 +38,12 @@ append `--raw /path/to/forcings/raw_gridded_data.nc` to the command to
 skip the AORC download. A file of divide averages alone cannot recover
 the spatial rainfall field.
 
-Use `"$work/weather"` as the data directory in the
-[run instructions](../README.md), with a new results directory.
+To run with the regenerated weather after [building PET](../README.md#build-pet-and-run),
+use a separate results directory.
+
+```bash
+"$example/run.sh" "$work/weather" "$work/weather-results"
+```
 
 ## Networks and rainfall mesh from Hydrography90m
 
@@ -77,7 +78,7 @@ or regional subsets covering the entire basin, skip the download and set
 ```bash
 uv sync --locked --all-packages --group geo
 .venv/bin/python -m examples.clear-creek.data.rebuild_domain \
-    "$work/base" "$work/domain" --segments "$segments" --polygons "$polygons"
+    "$work/july-2021" "$work/domain" --segments "$segments" --polygons "$polygons"
 ```
 
 The script selects whole features in a window around Clear Creek and calls
@@ -92,9 +93,9 @@ case before attaching those states. A mismatch stops the build. It reuses
 the base hydrofabric, t-route restart, PET configurations and weather.
 
 To regenerate **both** inputs, use `"$work/weather"` in place of
-`"$work/base"` in the domain command. With the [runtime and PET environment
-configured](../README.md), run the resulting case with
+`"$work/july-2021"` in the domain command. After [building PET](../README.md#build-pet-and-run),
+run the resulting case with
 
 ```bash
-"$example/run.sh" "$work/domain" "$work/results"
+"$example/run.sh" "$work/domain" "$work/domain-results"
 ```

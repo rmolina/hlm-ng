@@ -11,9 +11,11 @@ uv sync --locked --all-packages --group geo
 .venv/bin/mypy --explicit-package-bases tools
 ```
 
-The tests create synthetic data in temporary directories. Keep source
-tiles and generated files outside version control. The workspace ignores
-`data/` and GeoPackages.
+The tests create synthetic data in temporary directories. The workspace
+ignores the top-level `data/` directory and GeoPackages. The
+[Clear Creek example](../examples/clear-creek/README.md) includes its own
+small archives under `examples/clear-creek/data/`. You can run that case
+without using these tools or downloading source tiles.
 
 ## Start with a prepared GeoPackage
 
@@ -65,15 +67,18 @@ The hydrofabric subset must supply one `divides` feature with `areasqkm`
 and one `flowpaths` feature per `divide_id`. The outlet is the Hydrography90m
 stream ID selected for the watershed.
 
-For Clear Creek, set `h90` to the directory with the regional vector files,
-`fabric` to the hydrofabric GeoPackage and `work` to a fresh output directory.
+For Clear Creek, [prepare the bundled inputs](../examples/clear-creek/README.md#prepare-the-inputs)
+and set `segments` and `polygons` to your regional vector files. The
+[rebuild guide](../examples/clear-creek/data/rebuild.md#networks-and-rainfall-mesh-from-hydrography90m)
+covers the optional source download and how to reuse the July restart.
+The commands here produce a GeoPackage and networks without initial states.
 
 ```sh
 domain="$work/domain.gpkg"
 output="$work/export"
+fabric="$work/july-2021/fabric.gpkg"
 .venv/bin/python -m tools.prepare_h90m \
-    --segments "$h90/order_vect_segment_iowa.gpkg" \
-    --polygons "$h90/sub_catchment_iowa.gpkg" \
+    --segments "$segments" --polygons "$polygons" \
     --fabric "$fabric" --outlet 252475551 --buffer-m 90 "$domain"
 .venv/bin/python -m tools.export_networks "$domain" "$output"
 ```

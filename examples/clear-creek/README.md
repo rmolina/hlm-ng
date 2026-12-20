@@ -21,28 +21,39 @@ NextGen Forcings Engine installation. The example uses [NOAA revision
 Building [patched PET](pet/README.md) requires a C/C++ toolchain, CMake,
 Make, curl and patch.
 
-From the repository root, set `noaa` to the directory containing the
-Python environment and BMI source. Adjust the two paths if you installed
-them separately.
+### Prepare the inputs
+
+Run these commands from the repository root in the same Bash session.
+The archives include the weather, networks and initial states. The NOAA
+forcing engine is a separate installation. Set `NOAA_ENV` to the environment
+containing `bin/python` and `lib/esmf.mk`, and `NOAA_BMI` to the directory
+containing the `NextGen_Forcings_Engine/` Python package.
 
 ```bash
-noaa=/path/to/hlm-ng-domain/noaa
-export NOAA_ENV="$noaa/engine"
-export NOAA_BMI="$noaa/NextGen_Forcings_Engine_BMI"
+export NOAA_ENV=/path/to/engine
+export NOAA_BMI=/path/to/NextGen_Forcings_Engine_BMI
 
 example=./examples/clear-creek
 work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
 echo "$work"
 "$example/data/unpack.sh" "$work/july-2021"
+```
+
+The unpacker checks both SHA-256 digests and creates `$work/july-2021`.
+You can edit the extracted inputs without changing the archives. Save
+anything you want to keep outside `/tmp`.
+
+### Build PET and run
+
+```bash
 "$example/pet/build.sh" "$work/pet-build"
 export PET_BUILD="$work/pet-build"
 "$example/run.sh" "$work/july-2021" "$work/results"
 ```
 
-The unpacker checks both SHA-256 digests and creates a new case directory.
-You can edit the extracted inputs without changing the archives. For
-another run in the same shell, repeat the last command with a fresh output
-path. Save anything you want to keep outside `/tmp`.
+If you already have a [tested PET build](pet/README.md), skip the build
+and set `PET_BUILD` to its directory. For another run in the same shell,
+repeat the last command with a fresh output path.
 
 To follow the simulated hour in a second terminal, set `work` to the printed
 path and run `tail -f "$work/results/forcing.log"`.
@@ -50,19 +61,6 @@ path and run `tail -f "$work/results/forcing.log"`.
 For a compatibility test only, you can skip the PET build and run
 `"$example/run.sh" --bundled-pet "$work/july-2021" "$work/bundled"`.
 The bundled library has [known calculation errors](pet/README.md).
-
-### Reuse an existing local installation
-
-If you already have an extracted case with the tested `libpetbmi.so` and a
-sibling `noaa/` installation, you can run directly from those directories.
-In a fresh shell, the launcher discovers both dependencies automatically.
-
-```bash
-root=/path/to/hlm-ng-domain
-work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
-echo "$work"
-./examples/clear-creek/run.sh "$root/july-2021" "$work/results"
-```
 
 ## What runs where
 

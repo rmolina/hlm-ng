@@ -5,7 +5,7 @@ The [case archives](../data/README.md) include PET configurations.
 Build the patched library separately, or reuse a tested local build.
 The instructions below also cover testing NGIAB with its bundled library.
 
-## Why the example supplies a library
+## Why the example builds a patched library
 
 The example pins NGIAB v2.1.0 by image digest in [run.sh](../run.sh).
 Its [NextGen revision](https://github.com/CIROH-UA/ngen/tree/aebd1ee3a310794d7ab19ac085298d10e00bc5bd/extern/evapotranspiration)
@@ -31,16 +31,13 @@ accept PET rates through BMI and have no dependency on this library.
 
 Use Linux with a C/C++ toolchain, CMake 3.12 or later, Make, curl, tar,
 patch and sha256sum. Build for the same architecture and a compatible
-C runtime as your NGIAB container. Run these commands from the repository
-root with the NOAA environment and source paths set as described in the
-[example instructions](../README.md#run-from-the-archived-inputs).
+C runtime as your NGIAB container. First [prepare the inputs](../README.md#prepare-the-inputs).
+Continue in the same shell, keeping `example` and `work` from that step.
 
 ```bash
-work=$(mktemp -d /tmp/clear-creek.XXXXXXXX)
-example=./examples/clear-creek
-"$example/data/unpack.sh" "$work/july-2021"
-"$example/pet/build.sh" "$work/pet"
-PET_BUILD="$work/pet" "$example/run.sh" "$work/july-2021" "$work/results"
+"$example/pet/build.sh" "$work/pet-build"
+export PET_BUILD="$work/pet-build"
+"$example/run.sh" "$work/july-2021" "$work/results"
 ```
 
 [build.sh](build.sh) downloads the pinned NOAA source, verifies its SHA-256
@@ -58,15 +55,15 @@ the accuracy of PET against observations.
 After the test passes, the script writes `libpetbmi.so` and
 `libpetbmi.sha256`. Set `PET_BUILD` only to a trusted build directory.
 The launcher verifies the local checksum, which can vary with the compiler.
-If `PET_BUILD` is unset, the launcher expects a precompiled library in the
-case directory matching the reference checksum in [run.sh](../run.sh).
+The archives include the per-divide PET configurations only. Keep
+`PET_BUILD` set when using the patched library with the unpacked case.
 
 ## Test the bundled library
 
 For a compatibility test, use the same case and a separate output directory.
 
 ```bash
-./examples/clear-creek/run.sh --bundled-pet "$work/july-2021" "$work/bundled"
+"$example/run.sh" --bundled-pet "$work/july-2021" "$work/bundled"
 ```
 
 This flag skips the library mount and ignores `PET_BUILD`. It requires no

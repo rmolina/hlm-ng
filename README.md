@@ -14,7 +14,7 @@ single network per NextGen divide.
 | [tools](tools/README.md) | Optional GeoPackage preparation, network export and NOAA forcing meshes |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
-| [examples/clear-creek](examples/clear-creek/) | Local NGIAB run with live NOAA forcing, Model 252 and t-route |
+| [examples/clear-creek](examples/clear-creek/README.md) | One week of Model 252 in NGIAB with bundled data and initial states, live NOAA forcing and t-route |
 
 The dependency runs from `hlm_models` to `hlm_ng`. A third-party author
 should be able to install the framework alone and implement a model in a
