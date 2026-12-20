@@ -7,11 +7,16 @@ water volume exported over the interval and the final state of every
 link. The [BMI adapter](packages/hlm-ng/src/hlm_ng/bmi.py) exposes a
 single network per NextGen divide.
 
+To try Model 252 in NextGen with Docker alone, [build the Clear Creek
+image and run the week offline](docker/README.md). The image includes
+the NOAA forcing engine, corrected PET library and warmed initial states.
+
 | Path | Purpose |
 | --- | --- |
 | [packages/hlm-ng](packages/hlm-ng/src/hlm_ng/) | Shared model interface, geometry, units, networks, channel routing and time integration |
 | [packages/hlm-models](packages/hlm-models/src/hlm_models/) | Model 252 and Model 400 formulations that use the framework |
 | [tools](tools/README.md) | Optional GeoPackage preparation, network export and NOAA forcing meshes |
+| [docker](docker/README.md) | Self-contained NGIAB image for the Clear Creek example |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
 | [examples/clear-creek](examples/clear-creek/README.md) | One week of Model 252 in NGIAB with bundled data and initial states, live NOAA forcing and t-route |

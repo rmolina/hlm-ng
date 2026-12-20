@@ -5,6 +5,10 @@ Run Model 252 in NextGen for 12–19 July 2021, starting and ending at
 The prepared case includes initial states for 1,653 hillslope–link pairs
 and 34 t-route reaches. You can start directly on 12 July.
 
+**For the simplest setup, [build and run the Docker image](../../docker/README.md).**
+It includes the NOAA engine and patched PET. The instructions below use a
+host installation of the forcing engine with an existing NGIAB image.
+
 ## Run from the archived inputs
 
 **Use the [bundled archives](data/README.md) to reproduce this run.** They
