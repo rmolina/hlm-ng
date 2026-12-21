@@ -204,15 +204,11 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         for key in (*self._state_keys, *self._memory_keys, CHANNEL):
             values = self.get_value_ptr(key)
             values.flags.writeable = True
-            for i, k in enumerate(self._network.links):
-                values[i] = (
-                    step.channel_volumes[k]
-                    if key == CHANNEL
-                    else getattr(
-                        step.memory[k] if key in self._memory_keys else step.states[k],
-                        key,
-                    )
-                )
+            if key == CHANNEL:
+                values[:] = list(step.channel_volumes.values())
+            else:
+                records = step.memory if key in self._memory_keys else step.states
+                values[:] = [getattr(row, key) for row in records.values()]
             values.flags.writeable = False
 
     def update_until(self, time: float) -> None:

@@ -254,7 +254,7 @@ class BmiTests(unittest.TestCase):
                 self.config = original | change
                 self.initialize()
 
-    def test_model400_memory_and_snow(self) -> None:
+    def setup_model400(self) -> None:
         self.config["parameters"] = dict(
             static_capacity=0.1,
             infiltration=0.009 / 3600,
@@ -265,6 +265,9 @@ class BmiTests(unittest.TestCase):
             melt_factor=0.003 / 86400,
             temperature_threshold=1,
         )
+
+    def test_model400_memory_and_snow(self) -> None:
+        self.setup_model400()
         self.path.write_text(json.dumps(self.config))
         b = BmiHlm400()
         self.addCleanup(b.finalize)
@@ -304,3 +307,44 @@ class BmiTests(unittest.TestCase):
                 b.get_value_ptr(name), other.get_value_ptr(name)
             )
         self.assertLess(index[0], index[1])
+
+    def test_initial_memory_validation(self) -> None:
+        self.config["initial_memory"] = {"frost_index": 15}
+        with self.assertRaisesRegex(ValueError, "no interval memory"):
+            self.initialize()
+        self.setup_model400()
+        b = BmiHlm400()
+        self.addCleanup(b.finalize)
+        for value in (-1, 58, True):
+            self.config["initial_memory"] = {"frost_index": value}
+            self.path.write_text(json.dumps(self.config))
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                b.initialize(str(self.path))
+        self.config.pop("initial_memory")
+        self.config["initial_states"] = [
+            dict(id=row["id"], states={}) for row in self.links
+        ]
+        self.path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(ValueError, "memory"):
+            b.initialize(str(self.path))
+
+    def test_initial_memory_per_link_controls_first_thaw(self) -> None:
+        self.setup_model400()
+        self.config.update(
+            initial_states=dict(snow=0.01), initial_memory=dict(frost_index=57)
+        )
+        self.path.write_text(json.dumps(self.config))
+        b = BmiHlm400()
+        self.addCleanup(b.finalize)
+        b.initialize(str(self.path))
+        np.testing.assert_array_equal(b.get_value_ptr("frost_index"), [57, 57])
+        b.set_value("frost_index", np.array([57.0, 0.0]))
+        b.set_value(RAIN, np.zeros(2))
+        b.set_value(PET, np.zeros(1))
+        b.set_value("temperature", np.array([4.0, 4.0]))
+        b.update()
+        self.assertEqual(b.get_value_ptr("static")[0], 0)
+        self.assertGreater(b.get_value_ptr("static")[1], 0)
+        self.assertGreater(b.get_value_ptr("surface")[0], 0)
+        self.assertEqual(b.get_value_ptr("surface")[1], 0)
+        np.testing.assert_allclose(b.get_value_ptr("snow"), [0.0095, 0.0095])

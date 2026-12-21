@@ -28,6 +28,11 @@ def _object(value: object) -> dict[str, Any]:
     return value
 
 
+def _record(record_type: type[S], values: object) -> S:
+    """Construct one numeric state or memory record after validating JSON."""
+    return record_type(**{k: _number(v, k) for k, v in _object(values).items()})
+
+
 def _link(
     *,
     id: LinkId,
@@ -106,36 +111,27 @@ class Config:
     ) -> tuple[dict[LinkId, S], dict[LinkId, float], dict[LinkId, object]]:
         """Expand shared land states or align a complete set of restart rows by ID."""
 
-        def state(values: object) -> S:
-            return record(**{k: _number(v, k) for k, v in _object(values).items()})
-
         memory: dict[LinkId, object] = {}
-        if memory_type is None and self.initial_memory:
+        if memory_type is None and _object(self.initial_memory):
             raise ValueError("This model has no interval memory")
         if isinstance(self.initial_states, list) and self.initial_memory:
             raise ValueError("Supply memory in each restart row")
         if not isinstance(self.initial_states, list):
             if memory_type is not None:
                 memory = dict.fromkeys(
-                    network.links,
-                    memory_type(
-                        **{
-                            k: _number(v, k)
-                            for k, v in _object(self.initial_memory).items()
-                        }
-                    ),
+                    network.links, _record(memory_type, self.initial_memory)
                 )
             return (
-                dict.fromkeys(network.links, state(self.initial_states)),
+                dict.fromkeys(network.links, _record(record, self.initial_states)),
                 dict.fromkeys(network.links, 0.0),
                 memory,
             )
         states, volumes = {}, {}
+        required = {"id", "states"}
+        if memory_type is not None:
+            required.add("memory")
         for row in self.initial_states:
             keys = _object(row).keys()
-            required = {"id", "states"}
-            if memory_type is not None:
-                required.add("memory")
             if not required <= keys <= required | {"channel_m3"}:
                 raise ValueError(
                     "Expected initial id, states, model memory if applicable and optional channel_m3"
@@ -147,11 +143,9 @@ class Config:
                 or key in states
             ):
                 raise ValueError(f"Invalid or duplicate initial ID {key!r}")
-            states[key] = state(row["states"])
+            states[key] = _record(record, row["states"])
             if memory_type is not None:
-                memory[key] = memory_type(
-                    **{k: _number(v, k) for k, v in _object(row["memory"]).items()}
-                )
+                memory[key] = _record(memory_type, row["memory"])
             volumes[key] = _number(row.get("channel_m3", 0.0), "channel_m3")
         if states.keys() != network.links.keys():
             raise ValueError("Initial states must have exactly the network link IDs")
