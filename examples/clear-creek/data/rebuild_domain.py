@@ -30,16 +30,18 @@ def restore_states(base: Path, rebuilt: Path) -> None:
         raise ValueError("Expected the same 34 Clear Creek divides")
     for name in files:
         old = json.loads((base / name).read_text())
-        states = old.pop("initial_states")
+        state_path = old.pop("initial_states")
+        params = old.pop("parameters")
+        states = json.loads((base / state_path).read_text())
         new = json.loads((rebuilt / name).read_text())
         if old != new or [s["id"] for s in states] != [
             link["id"] for link in new["network"]["links"]
         ]:
-            raise ValueError(
-                f"Cannot reuse the July restart for changed network {name}"
-            )
-        new["initial_states"] = states
+            raise ValueError(f"Cannot reuse the restart for changed network {name}")
+        new.update(initial_states=state_path, parameters=params)
         (rebuilt / name).write_text(json.dumps(new, indent=2, allow_nan=False) + "\n")
+    copytree(base / "states", rebuilt / "states")
+    copy2(base / "parameters.json", rebuilt / "parameters.json")
 
 
 def build(base: Path, destination: Path, segments: Path, polygons: Path) -> None:
@@ -59,7 +61,13 @@ def build(base: Path, destination: Path, segments: Path, polygons: Path) -> None
         case = work / "case"
         prepare_mesh(domain, case)
         (networks / "nextgen").rename(case / "hlm")
-        for name in ("fabric.gpkg", "channels.csv", "forcings.nc"):
+        for name in (
+            "fabric.gpkg",
+            "channels.csv",
+            "forcings.nc",
+            "realization.json",
+            "troute.yaml",
+        ):
             copy2(base / name, case / name)
         for name in ("input", "pet"):
             copytree(base / name, case / name)

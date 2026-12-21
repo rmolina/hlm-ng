@@ -5,6 +5,7 @@
 """Rebuild both Clear Creek weather inputs from AORC in a new case."""
 
 import argparse
+import json
 from pathlib import Path
 from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
@@ -18,18 +19,13 @@ from data_processing.datasets import load_aorc_zarr
 from data_processing.file_paths import FilePaths
 from data_processing.forcings import create_forcings
 
-# Include NextGen's final land update at midnight on the 19th.
-START = "2021-07-12 00:00"
-END = "2021-07-19 00:00"
-HOURS = np.arange(np.datetime64(START, "h"), np.datetime64(END, "h") + 1)
-
 
 def hourly(grids: xr.Dataset, directory: Path) -> None:
     """Write one AORC file per hour for the NOAA forcing engine."""
     directory.mkdir()
     grids = grids.rename({"x": "longitude", "y": "latitude"}).drop_encoding()
     grids.time.encoding.update(units="seconds since 1970-01-01", dtype="float64")
-    for i, hour in enumerate(HOURS):
+    for i, hour in enumerate(grids.time.values.astype("datetime64[h]")):
         stamp = hour.astype(object).strftime("%Y%m%d%H")
         grids.isel(time=slice(i, i + 1)).to_netcdf(directory / f"AORC-OWP_{stamp}.nc4")
 
@@ -37,13 +33,19 @@ def hourly(grids: xr.Dataset, directory: Path) -> None:
 def build(base: Path, destination: Path, raw: Path | None) -> None:
     if destination.exists():
         raise FileExistsError(destination)
+    window = json.loads((base / "realization.json").read_text())["time"]
+    start, end = window["start_time"], window["end_time"]
+    # Include NextGen's extra land update at the end of the week.
+    hours = np.arange(np.datetime64(start, "h"), np.datetime64(end, "h") + 1)
+    if len(hours) != 169 or window["output_interval"] != 3600:
+        raise ValueError("Expected a seven-day hourly Clear Creek case")
     divides = gpd.read_file(base / "fabric.gpkg", layer="divides")
     set_n_workers(2)
     try:
         with xr.open_dataset(raw) if raw else load_aorc_zarr(2021, 2021) as source:
             divides = divides.to_crs(source.crs)
-            grids = clip_dataset_to_bounds(source, divides.total_bounds, START, END)
-            if not np.array_equal(grids.time.values, HOURS) or (
+            grids = clip_dataset_to_bounds(source, divides.total_bounds, start, end)
+            if not np.array_equal(grids.time.values, hours) or (
                 grids.sizes["y"],
                 grids.sizes["x"],
             ) != (15, 55):
@@ -71,10 +73,12 @@ def build(base: Path, destination: Path, raw: Path | None) -> None:
         paths.forcings_file.rename(case / "forcings.nc")
         with xr.open_dataset(case / "forcings.nc") as weather:
             if sorted(weather.ids.values) != sorted(divides.divide_id) or not np.all(
-                weather.Time.values == HOURS.astype("datetime64[s]").astype("int64")
+                weather.Time.values == hours.astype("datetime64[s]").astype("int64")
             ):
                 raise ValueError("Unexpected divide IDs or timestamps in forcings.nc")
         for name in (
+            "realization.json",
+            "troute.yaml",
             "fabric.gpkg",
             "channels.csv",
             "config.yml",
