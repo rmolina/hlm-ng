@@ -9,9 +9,10 @@ usage() {
     exit 2
 }
 
-model=${1:-}
-[[ $model =~ ^model(252|400)$ ]] || usage
-shift
+# Older July launchers omit the model name and keep the realization
+# beside the launcher. Continue to accept those prepared cases read-only.
+model=model252
+if [[ ${1:-} =~ ^model(252|400)$ ]]; then model=$1; shift; fi
 pet=patched
 check_noaa=false
 case ${1:-} in
@@ -25,7 +26,20 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 packages=$(realpath "$here/../../packages")
 data=$(realpath "$1")
-if ! cmp -s "$here/$model/realization.json" "$data/realization.json"; then
+case_mount=(-v "$data:/case/data:ro")
+export CASE_REALIZATION="$data/realization.json"
+if [[ $model == model252 && ! -e $CASE_REALIZATION ]]; then
+    export CASE_REALIZATION="$here/model252/realization.json"
+    case_mount=()
+    for input in config.yml mesh.nc mapping.npz fabric.gpkg forcings.nc channels.csv hlm pet; do
+        [[ -e $data/$input ]] || { echo "Missing $data/$input" >&2; exit 1; }
+        case_mount+=(-v "$data/$input:/case/data/$input:ro")
+    done
+    for input in realization.json troute.yaml; do
+        case_mount+=(-v "$here/model252/$input:/case/data/$input:ro")
+    done
+fi
+if ! grep -Fq "hlm_models.$model.BmiHlm" "$CASE_REALIZATION"; then
     echo "Unpack the $model data for this launcher." >&2
     exit 1
 fi
@@ -87,7 +101,7 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
     -v "$packages/hlm-ng/src:/hlm-ng:ro" -v "$packages/hlm-models/src:/hlm-models:ro" \
     -v "$here:/example:ro" \
-    -v "$data:/case/data:ro" -v "$PWD:/case/outputs" -w /case \
+    "${case_mount[@]}" -v "$PWD:/case/outputs" -w /case \
     "${pet_mount[@]}" \
     --entrypoint /bin/bash "$image" /example/nextgen.sh 2>&1 | tee ngen.log
 

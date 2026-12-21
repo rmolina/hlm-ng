@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import socket
 import sys
 from contextlib import chdir
@@ -16,9 +17,13 @@ from NextGen_Forcings_Engine.bmi_model import NWMv3_Forcing_Engine_BMI_model
 from numpy.typing import NDArray
 
 
+def realization_path(data: Path) -> Path:
+    return Path(os.environ.get("CASE_REALIZATION", data / "realization.json"))
+
+
 def needs_temperature(data: Path) -> bool:
     """Match the weather arrays to the BMI client selected in the realization."""
-    realization = json.loads((data / "realization.json").read_text())
+    realization = json.loads(realization_path(data).read_text())
     modules = realization["global"]["formulations"][0]["params"]["modules"]
     client = modules[0]["params"]["python_type"]
     if client not in ("rain.LiveRain", "rain.LiveWeather"):
@@ -27,7 +32,7 @@ def needs_temperature(data: Path) -> bool:
 
 
 def start_time(data: Path) -> datetime:
-    window = json.loads((data / "realization.json").read_text())["time"]
+    window = json.loads(realization_path(data).read_text())["time"]
     return datetime.fromisoformat(window["start_time"])
 
 
