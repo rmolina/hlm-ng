@@ -1,5 +1,7 @@
 """Advance a single HLM domain between externally requested times."""
 
+import os
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from math import fsum, isfinite
@@ -110,6 +112,45 @@ class Hlm(Generic[P, S, F]):
         self._states: Mapping[LinkId, S] = MappingProxyType(initial)
         self._volumes: Mapping[LinkId, Volume] = MappingProxyType(volumes)
         self._time = 0.0
+        self._native = None
+        backend = os.environ.get("HLM_NG_SOLVER", "auto")
+        if backend not in {"auto", "scipy", "numba"}:
+            raise ValueError("HLM_NG_SOLVER must be auto, scipy or numba")
+        if backend == "scipy":
+            return
+
+        reason = ""
+        if type(routing) is not PowerLawRouting:
+            reason = f"Numba requires PowerLawRouting, got {type(routing).__name__}"
+        elif not issubclass(hints["states"], tuple):
+            reason = f"Numba requires NamedTuple states, got {hints['states'].__name__}"
+        if reason:
+            if backend == "numba":
+                raise TypeError(reason)
+        else:
+            from ._compiled import CompilationError, Native
+
+            assert isinstance(routing, PowerLawRouting)
+            try:
+                self._native = Native(model, network, self._parameters, routing)
+                return
+            except (CompilationError, ImportError, OSError) as exc:
+                if backend == "numba":
+                    raise
+                reason = str(exc)
+
+        # Keep one warning site so Python's default filter also deduplicates
+        # BMI initialization and the first update, across all divides.
+        warnings.warn(
+            f"{model.__name__} will use SciPy: {reason}\n"
+            "Set HLM_NG_SOLVER=numba to require compilation and see the full error.",
+            RuntimeWarning,
+        )
+
+    @property
+    def solver(self) -> str:
+        """Backend selected for this simulation."""
+        return "numba" if self._native is not None else "scipy"
 
     @property
     def time_s(self) -> Duration:
@@ -146,6 +187,15 @@ class Hlm(Generic[P, S, F]):
             raise ValueError("Duration must advance time by a finite positive interval")
         network = self._network
         inputs = _by_link(network, forcings, self._forcing_type, "forcings")
+        if self._native is not None:
+            step: StepResult[S] = self._native.step(self, inputs, duration)
+            self._memory = step.memory
+            self._states, self._volumes, self._time = (
+                step.states,
+                step.channel_volumes,
+                end,
+            )
+            return step
         memory: dict[LinkId, object] = {}
         pending: dict[LinkId, LinkResult[S]] = {}
         states: dict[LinkId, S] = {}

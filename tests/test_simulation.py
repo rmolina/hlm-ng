@@ -1,11 +1,16 @@
 """End-to-end interval tests without an external driver or case files."""
 
+import os
 import unittest
+import warnings
 from math import inf, nan
+from unittest.mock import patch
 
+import numpy as np
 from hlm_models.model252 import Forcings, Model252, Parameters, States
-from hlm_ng import Geometry, Rates, Hlm
+from hlm_ng import Geometry, Hlm, Rates
 from hlm_ng.network import Link, LinkId, Network
+from hlm_ng.routing import PowerLawRouting
 
 DRY = Forcings(precipitation=0, potential_et=1e-8)
 STORM: dict[LinkId, Forcings] = {
@@ -31,6 +36,55 @@ def confluence(bypass: bool = False) -> Network:
 
 
 class HlmTests(unittest.TestCase):
+    def test_compiled_and_reference_confluence(self) -> None:
+        for bypass in (False, True):
+            network = confluence(bypass)
+            runs = []
+            for backend in ("scipy", "numba"):
+                with patch.dict(os.environ, HLM_NG_SOLVER=backend):
+                    sim = Hlm(
+                        model=Model252,
+                        network=network,
+                        parameters={
+                            k: Parameters(v_h=0.01 * i)
+                            for i, k in enumerate(network.links, 1)
+                        },
+                        states=States(pond=0.001, topsoil=0.03),
+                    )
+                self.assertEqual(sim.solver, backend)
+                runs.append(
+                    [
+                        sim.advance(forcings=STORM, duration=900),
+                        sim.advance(forcings=DRY, duration=3600),
+                    ]
+                )
+            for a, b in zip(*runs, strict=True):
+                self.assertEqual(tuple(b.states), tuple(network.links))
+                np.testing.assert_allclose(
+                    [a.export_m3, a.evaporation_m3, *a.channel_volumes.values()],
+                    [b.export_m3, b.evaporation_m3, *b.channel_volumes.values()],
+                    rtol=1e-7,
+                    atol=1e-6,
+                )
+                for k in network.links:
+                    np.testing.assert_allclose(
+                        a.states[k], b.states[k], rtol=1e-7, atol=1e-11
+                    )
+
+    def test_invalid_compiled_rates_do_not_commit_headwaters(self) -> None:
+        # Finite parameters, but velocity times length overflows at the outlet.
+        network = confluence()
+        params = dict.fromkeys(network.links, Parameters())
+        params[3] = Parameters(v_h=1e308)
+        with patch.dict(os.environ, HLM_NG_SOLVER="numba"):
+            sim = Hlm(
+                model=Model252, network=network, parameters=params, states=States()
+            )
+        with self.assertRaisesRegex(RuntimeError, "Invalid rates on link 3"):
+            sim.advance(forcings=STORM, duration=3600)
+        self.assertEqual(sim.time_s, 0)
+        self.assertEqual(sim.storage_m3, 0)
+
     def test_dry_start_with_depletion_below_a_confluence(self) -> None:
         # Clear Creek, 1 June 2020. Keep both parent trajectories because
         # the channel also affects RK45 step selection on the drying link.
@@ -186,12 +240,25 @@ class HlmTests(unittest.TestCase):
                     raise RuntimeError("outlet failure")
                 return Model252.equations(states, params, forcings, geometry)
 
-        sim = Hlm(
-            model=FailingModel,
-            network=confluence(),
-            parameters=Parameters(),
-            states=States(pond=0.001),
-        )
+        # The call to another Python class cannot be compiled in nopython mode.
+        with (
+            patch.dict(os.environ, HLM_NG_SOLVER="auto"),
+            self.assertWarnsRegex(RuntimeWarning, "will use SciPy") as caught,
+        ):
+            sim = Hlm(
+                model=FailingModel,
+                network=confluence(),
+                parameters=Parameters(),
+                states=States(pond=0.001),
+            )
+        warning = str(caught.warning)
+        self.assertIn("FailingModel.equations", warning)
+        self.assertIn("TypingError", warning)
+        self.assertRegex(warning, r"test_simulation\.py:\d+")
+        self.assertIn("Model252.equations(", warning)
+        self.assertIn("HLM_NG_SOLVER=numba", warning)
+        self.assertNotIn("CPUDispatcher", warning)
+        self.assertEqual(sim.solver, "scipy")
         before = sim.advance(forcings=DRY, duration=60)
         with self.assertRaisesRegex(RuntimeError, "outlet failure"):
             sim.advance(forcings=STORM, duration=3600)
@@ -199,6 +266,29 @@ class HlmTests(unittest.TestCase):
         self.assertEqual(sim.states, before.states)
         self.assertEqual(sim.channel_volumes, before.channel_volumes)
         self.assertEqual(sim.advance(forcings=DRY, duration=60).time_s, 120)
+
+    def test_only_automatic_scipy_selection_warns(self) -> None:
+        class CustomRouting(PowerLawRouting):
+            pass
+
+        def make_simulation() -> Hlm[Parameters, States, Forcings]:
+            return Hlm(
+                model=Model252,
+                network=confluence(),
+                parameters=Parameters(),
+                states=States(),
+                routing=CustomRouting(),
+            )
+
+        with patch.dict(os.environ, HLM_NG_SOLVER="auto"):
+            with self.assertWarnsRegex(RuntimeWarning, "will use SciPy.*CustomRouting"):
+                self.assertEqual(make_simulation().solver, "scipy")
+        with patch.dict(os.environ, HLM_NG_SOLVER="scipy"), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(make_simulation().solver, "scipy")
+        with patch.dict(os.environ, HLM_NG_SOLVER="numba"):
+            with self.assertRaisesRegex(TypeError, "CustomRouting"):
+                make_simulation()
 
     def test_invalid_inputs(self) -> None:
         network = confluence(True)

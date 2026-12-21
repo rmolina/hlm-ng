@@ -47,7 +47,7 @@ jobs:
           uv pip install --python "$py" dist/*.whl
           "$py" -I .github/check_dist.py "$RELEASE_TAG"
           "$py" -I -m unittest discover -s tests -p test_packages.py
-          "$py" -I examples/confluence.py
+          HLM_NG_SOLVER=numba "$py" -I examples/confluence.py
       - name: Keep the tested distributions for release
         if: github.event_name == 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

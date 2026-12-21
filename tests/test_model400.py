@@ -1,8 +1,11 @@
+import os
 import unittest
 from dataclasses import replace
 from itertools import product
 from math import fsum
+from unittest.mock import patch
 
+import numpy as np
 from hlm_models.model400 import (
     EquationInputs,
     Forcings,
@@ -36,6 +39,39 @@ WARM = EquationInputs(
 
 
 class Model400Tests(unittest.TestCase):
+    def test_compiled_and_reference_snow_and_memory(self) -> None:
+        network = Network([Link(id=1, downstream=None, geometry=GEOMETRY)])
+        runs = []
+        for backend in ("scipy", "numba"):
+            with patch.dict(os.environ, HLM_NG_SOLVER=backend):
+                sim = Hlm(
+                    model=Model400,
+                    network=network,
+                    parameters=PARAMS,
+                    states=WET,
+                    memory=Memory(frost_index=57),
+                )
+            self.assertEqual(sim.solver, backend)
+            rows = []
+            for temp in (-5.0, 8.0, 12.0):
+                step = sim.advance(
+                    forcings=Forcings(
+                        precipitation=1e-6, potential_et=1e-8, temperature=temp
+                    ),
+                    duration=3600,
+                )
+                rows.append(step)
+            runs.append(rows)
+        for a, b in zip(*runs, strict=True):
+            np.testing.assert_allclose(a.states[1], b.states[1], rtol=1e-7, atol=1e-11)
+            np.testing.assert_allclose(
+                [a.export_m3, a.evaporation_m3, a.channel_volumes[1]],
+                [b.export_m3, b.evaporation_m3, b.channel_volumes[1]],
+                rtol=1e-7,
+                atol=1e-6,
+            )
+            self.assertEqual(a.memory, b.memory)
+
     def test_snow_accumulation_then_melt_through_a_channel(self) -> None:
         network = Network([Link(id=1, downstream=None, geometry=GEOMETRY)])
         sim = Hlm(
