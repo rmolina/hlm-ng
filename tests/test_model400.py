@@ -3,7 +3,14 @@ from dataclasses import astuple, replace
 from itertools import product
 from math import fsum
 
-from hlm_models.model400 import Forcings, Model400, Parameters, States
+from hlm_models.model400 import (
+    EquationInputs,
+    Forcings,
+    Memory,
+    Model400,
+    Parameters,
+    States,
+)
 from hlm_ng import Geometry, Hlm
 from hlm_ng.network import Link, Network
 
@@ -20,7 +27,7 @@ PARAMS = Parameters(
     temperature_threshold=1.0,
 )
 WET = States(static=0.1, surface=0.003, gravitational=0.02, aquifer=0.04, snow=0.05)
-WARM = Forcings(
+WARM = EquationInputs(
     precipitation=0.012 / 3600,
     potential_et=0.09 / (30 * 86400),
     temperature=5.0,
@@ -31,12 +38,20 @@ WARM = Forcings(
 class Model400Tests(unittest.TestCase):
     def test_snow_accumulation_then_melt_through_a_channel(self) -> None:
         network = Network([Link(id=1, downstream=None, geometry=GEOMETRY)])
-        sim = Hlm(model=Model400, network=network, parameters=PARAMS, states=States())
-        cold = replace(WARM, temperature=-5.0, frozen_ground=True)
+        sim = Hlm(
+            model=Model400,
+            network=network,
+            parameters=PARAMS,
+            states=States(),
+            memory=Memory(frost_index=57),
+        )
+        cold = Forcings(
+            precipitation=WARM.precipitation, potential_et=0, temperature=-5.0
+        )
         first = sim.advance(forcings=cold, duration=3600)
         self.assertAlmostEqual(first.states[1].snow, 0.012)
         self.assertEqual(first.export_m3, 0)
-        thaw = replace(WARM, precipitation=0.0, frozen_ground=True)
+        thaw = replace(cold, precipitation=0.0, temperature=5.0)
         second = sim.advance(forcings=thaw, duration=3600)
         self.assertAlmostEqual(second.states[1].snow, 0.012 - 0.015 / 24)
         self.assertGreater(second.export_m3, 0)
@@ -67,14 +82,14 @@ class Model400Tests(unittest.TestCase):
         rates = Model400.equations(States(), PARAMS, forcings, GEOMETRY)
         self.assertEqual(rates.derivatives, States(surface=forcings.precipitation))
 
-    def test_snow_and_zero_temperature_flag(self) -> None:
-        for temperature in (-5.0, 0.5):
+    def test_zero_is_an_ordinary_temperature(self) -> None:
+        for temperature in (-5.0, 0.0, 0.5):
             forcings = replace(WARM, temperature=temperature)
             rates = Model400.equations(States(), PARAMS, forcings, GEOMETRY)
             self.assertEqual(rates.derivatives, States(snow=forcings.precipitation))
-        disabled = replace(WARM, temperature=0.0)
-        rates = Model400.equations(States(), PARAMS, disabled, GEOMETRY)
-        self.assertEqual(rates.derivatives, States(static=disabled.precipitation))
+        at_threshold = replace(WARM, temperature=1.0)
+        rates = Model400.equations(States(), PARAMS, at_threshold, GEOMETRY)
+        self.assertEqual(rates.derivatives, States(static=at_threshold.precipitation))
 
     def test_negative_threshold_cannot_create_snow_from_negative_melt(self) -> None:
         params = replace(PARAMS, temperature_threshold=-2.0)
@@ -105,3 +120,63 @@ class Model400Tests(unittest.TestCase):
                     forcings.precipitation,
                     delta=1e-20,
                 )
+
+    def test_frost_memory_and_insulation(self) -> None:
+        cold = Forcings(precipitation=0, potential_et=0, temperature=-12)
+        bare = Model400.on_interval_start(
+            States(), Memory(), PARAMS, cold, GEOMETRY, 3600
+        )
+        snowy = Model400.on_interval_start(WET, Memory(), PARAMS, cold, GEOMETRY, 3600)
+        self.assertEqual(bare[1].frost_index, 0.5)
+        self.assertTrue(0 < snowy[1].frost_index < 0.5)
+        inputs, next_memory = Model400.on_interval_start(
+            States(), Memory(frost_index=56), PARAMS, cold, GEOMETRY, 3600
+        )
+        self.assertFalse(inputs.frozen_ground)
+        self.assertGreater(next_memory.frost_index, 56)
+        thaw, warm_memory = Model400.on_interval_start(
+            States(), next_memory, PARAMS, replace(cold, temperature=12), GEOMETRY, 3600
+        )
+        self.assertTrue(thaw.frozen_ground)
+        self.assertLess(warm_memory.frost_index, 56)
+
+    def test_failed_interval_does_not_commit_memory(self) -> None:
+        from unittest.mock import patch
+
+        net = Network(
+            [
+                Link(id=k, downstream=2 if k == 1 else None, geometry=GEOMETRY)
+                for k in [1, 2]
+            ]
+        )
+        sim = Hlm(model=Model400, network=net, parameters=PARAMS, states=States())
+        initial = sim.memory
+        original = Model400.on_interval_start
+
+        def fail_second(
+            states: States,
+            memory: Memory,
+            params: Parameters,
+            forcings: Forcings,
+            geometry: Geometry,
+            duration: float,
+        ) -> tuple[EquationInputs, Memory]:
+            if forcings.temperature > 0:
+                raise ValueError("failed downstream")
+            return original(states, memory, params, forcings, geometry, duration)
+
+        cold = Forcings(temperature=-12, precipitation=0, potential_et=0)
+        with (
+            patch.object(Model400, "on_interval_start", side_effect=fail_second),
+            self.assertRaisesRegex(ValueError, "failed downstream"),
+        ):
+            sim.advance(
+                forcings={1: cold, 2: replace(cold, temperature=12)}, duration=3600
+            )
+        self.assertIs(sim.memory, initial)
+        self.assertEqual(sim.time_s, 0)
+        self.assertEqual(
+            sim.advance(forcings=cold, duration=3600).memory,
+            {1: Memory(frost_index=0.5), 2: Memory(frost_index=0.5)},
+        )
+        self.assertEqual(sim.storage_m3, 0)

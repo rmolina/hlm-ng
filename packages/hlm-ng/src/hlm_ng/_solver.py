@@ -3,13 +3,13 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from math import fsum, inf, isfinite
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.integrate import solve_ivp
 
-from .model import HillslopeModel
+from .model import _Formulation
 from .routing import Bypass, Channel
 from .units import Duration, Volume
 
@@ -29,7 +29,7 @@ class LinkResult(Generic[S]):
 
 
 def solve_link(
-    model: type[HillslopeModel[P, S, F]],
+    model: type[_Formulation[P, S, Any, F]],
     names: tuple[str, ...],
     states: S,
     params: P,

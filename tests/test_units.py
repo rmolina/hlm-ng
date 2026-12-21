@@ -29,6 +29,7 @@ class UnitsTests(unittest.TestCase):
         units = Model400.units()
         self.assertEqual(units["states"]["snow"], "m")
         self.assertEqual(units["forcings"]["temperature"], "degC")
-        self.assertEqual(units["forcings"]["frozen_ground"], "1")
+        self.assertNotIn("frozen_ground", units["forcings"])
+        self.assertEqual(units["memory"]["frost_index"], "K d")
         self.assertEqual(units["parameters"]["melt_factor"], "m s-1 K-1")
         self.assertEqual(units["parameters"]["interflow_time"], "s")

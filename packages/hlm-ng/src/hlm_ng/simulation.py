@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, Generic, TypeVar
 
 from ._solver import LinkResult, solve_link
-from .model import HillslopeModel, IntervalModel
+from .model import IntervalModel, _Formulation
 from .network import LinkId, Network
 from .routing import PowerLawRouting, Routing
 from .units import Area, Depth, Discharge, Duration, Volume
@@ -63,7 +63,7 @@ class Hlm(Generic[P, S, F]):
     def __init__(
         self,
         *,
-        model: type[HillslopeModel[P, S, F]] | type[IntervalModel[P, S, F, Any, Any]],
+        model: type[_Formulation[P, S, F, Any]],
         memory: object | None = None,
         network: Network,
         parameters: P | Mapping[LinkId, P],

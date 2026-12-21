@@ -10,7 +10,7 @@ from .units import Area, DepthRate, Duration, Length, _derivatives, _field_units
 P = TypeVar("P")
 S = TypeVar("S")
 F = TypeVar("F")
-I = TypeVar("I")
+E = TypeVar("E")
 M = TypeVar("M")
 
 
@@ -43,7 +43,7 @@ class Rates(Generic[S]):
     actual_et: DepthRate
 
 
-class HillslopeModel(ABC, Generic[P, S, F]):
+class _Formulation(ABC, Generic[P, S, F, E]):
     """Define the water balance of one hillslope.
 
     Hlm handles time integration and routing through the network.
@@ -80,11 +80,15 @@ class HillslopeModel(ABC, Generic[P, S, F]):
 
     @staticmethod
     @abstractmethod
-    def equations(states: S, params: P, forcings: F, geometry: Geometry) -> Rates[S]:
+    def equations(states: S, params: P, forcings: E, geometry: Geometry) -> Rates[S]:
         """Evaluate one instantaneous water balance without advancing time."""
 
 
-class IntervalModel(HillslopeModel[P, S, I], Generic[P, S, F, M, I]):
+class HillslopeModel(_Formulation[P, S, F, F]):
+    """Pass external forcings directly to the water balance."""
+
+
+class IntervalModel(_Formulation[P, S, F, E], Generic[P, S, F, M, E]):
     """Optional discrete memory, separate from continuously integrated water.
 
     Use immutable dataclasses for memory and inputs. The memory constructor
@@ -100,5 +104,5 @@ class IntervalModel(HillslopeModel[P, S, I], Generic[P, S, F, M, I]):
         forcings: F,
         geometry: Geometry,
         duration: Duration,
-    ) -> tuple[I, M]:
+    ) -> tuple[E, M]:
         """Return fixed equation inputs and proposed memory without side effects."""

@@ -11,7 +11,7 @@ import numpy as np
 
 from ._bmi_config import Config
 from ._bmi_data import BmiData, Variable
-from .model import HillslopeModel, IntervalModel
+from .model import _Formulation
 from .network import LinkId
 from .routing import PowerLawRouting
 from .simulation import Hlm
@@ -35,7 +35,7 @@ class Input:
 class BmiHlm(BmiData, Generic[P, S, F]):
     """Bind a model class and its forcing names. NextGen constructs with no arguments."""
 
-    model: type[HillslopeModel[P, S, F]] | type[IntervalModel[P, S, F, Any, Any]]
+    model: type[_Formulation[P, S, F, Any]]
     inputs: Mapping[str, Input] = {}
 
     def __init__(self) -> None:

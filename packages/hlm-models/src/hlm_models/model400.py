@@ -1,14 +1,25 @@
 """Model 400 land rates following the ifc-hlm prototype at eaec439."""
 
 from dataclasses import dataclass
+from math import exp
 from typing import Annotated
 
-from hlm_ng import Geometry, HillslopeModel, Rates
+from hlm_ng import Geometry, IntervalModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
-from hlm_ng.units import Depth, DepthRate, Duration, Flag, Temperature, Units, Velocity
+from hlm_ng.units import (
+    Depth,
+    DepthRate,
+    Dimensionless,
+    Duration,
+    Flag,
+    Temperature,
+    Units,
+    Velocity,
+)
 
 from ._validation import finite, nonnegative
 
+DegreeDays = Annotated[float, Units("K d")]
 MeltFactor = Annotated[float, Units("m s-1 K-1")]
 
 # The reference compares stored depths with one minute of flux. Keep
@@ -28,6 +39,8 @@ class Parameters:
     baseflow_time: Duration
     melt_factor: MeltFactor
     temperature_threshold: Temperature
+    frost_threshold: DegreeDays = 56.0
+    snow_density_ratio: Dimensionless = 0.45
 
     def __post_init__(self) -> None:
         nonnegative(
@@ -39,7 +52,15 @@ class Parameters:
             baseflow_time=self.baseflow_time,
             melt_factor=self.melt_factor,
         )
-        finite(temperature_threshold=self.temperature_threshold)
+        finite(
+            temperature_threshold=self.temperature_threshold,
+            frost_threshold=self.frost_threshold,
+            snow_density_ratio=self.snow_density_ratio,
+        )
+        if not 0 <= self.frost_threshold < 57:
+            raise ValueError("Expected a frost threshold in [0, 57) degree-days")
+        if not 0 < self.snow_density_ratio <= 1:
+            raise ValueError("Expected a snow/water density ratio in (0, 1]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,34 +76,68 @@ class States:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Forcings:
-    """Water rates in m/s, temperature in degrees Celsius.
-
-    As in the prototype, exactly zero disables snow accumulation and melt.
-    """
+    """Water rates in m/s and air temperature in degrees Celsius."""
 
     precipitation: DepthRate
     potential_et: DepthRate
     temperature: Temperature
-    frozen_ground: Flag
 
     def __post_init__(self) -> None:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)
         finite(temperature=self.temperature)
-        if not isinstance(self.frozen_ground, bool):
-            raise ValueError("frozen_ground must be a boolean")
 
 
-class Model400(HillslopeModel[Parameters, States, Forcings]):
-    """Five water stores with snow, frozen ground and three runoff pathways."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Memory:
+    frost_index: DegreeDays = 0.0
+
+    def __post_init__(self) -> None:
+        finite(frost_index=self.frost_index)
+        if not 0 <= self.frost_index <= 57:
+            raise ValueError("Expected a frost index in [0, 57] degree-days")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EquationInputs(Forcings):
+    frozen_ground: Flag
+
+
+class Model400(IntervalModel[Parameters, States, Forcings, Memory, EquationInputs]):
+    """Five water stores with snow, a frost index and three runoff pathways."""
+
+    @staticmethod
+    def on_interval_start(
+        states: States,
+        memory: Memory,
+        params: Parameters,
+        forcings: Forcings,
+        geometry: Geometry,
+        duration: Duration,
+    ) -> tuple[EquationInputs, Memory]:
+        """Hold the current freeze status fixed and propose next interval's index.
+
+        Adapt the daily frost balance (Follum et al. 2018, Eq. 10) to
+        hourly forcing. Use the initial SWE to estimate snow depth in cm.
+        """
+        t = forcings.temperature
+        snow_cm = 100 * states.snow / params.snow_density_ratio
+        insulation = exp(-0.4 * (0.08 if t < 0 else 0.5) * snow_cm)
+        index = memory.frost_index
+        change = (-0.03 * index - t * insulation) * (duration / 86400)
+        inputs = EquationInputs(
+            precipitation=forcings.precipitation,
+            potential_et=forcings.potential_et,
+            temperature=t,
+            frozen_ground=index > params.frost_threshold,
+        )
+        return inputs, Memory(frost_index=min(57.0, max(0.0, index + change)))
 
     @staticmethod
     def equations(
-        states: States, params: Parameters, forcings: Forcings, geometry: Geometry
+        states: States, params: Parameters, forcings: EquationInputs, geometry: Geometry
     ) -> Rates[States]:
         temperature = forcings.temperature
-        if temperature == 0.0:
-            snow_change = 0.0
-        elif temperature < params.temperature_threshold:
+        if temperature < params.temperature_threshold:
             snow_change = forcings.precipitation
         else:
             melt = max(temperature, 0.0) * params.melt_factor

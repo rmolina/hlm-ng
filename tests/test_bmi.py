@@ -254,7 +254,7 @@ class BmiTests(unittest.TestCase):
                 self.config = original | change
                 self.initialize()
 
-    def test_model400_flag_and_snow(self) -> None:
+    def test_model400_memory_and_snow(self) -> None:
         self.config["parameters"] = dict(
             static_capacity=0.1,
             infiltration=0.009 / 3600,
@@ -270,17 +270,37 @@ class BmiTests(unittest.TestCase):
         self.addCleanup(b.finalize)
         b.initialize(str(self.path))
         self.assertEqual(b.get_component_name(), "Model400")
-        self.assertEqual(
-            b.get_input_var_names(), (RAIN, PET, "temperature", "frozen_ground")
-        )
+        self.assertEqual(b.get_input_var_names(), (RAIN, PET, "temperature"))
         self.assertEqual(b.get_var_units("temperature"), "degC")
         b.set_value(RAIN, np.array([0.012 / 3600, 0.0]))
         b.set_value(PET, np.zeros(1))
         b.set_value("temperature", np.array([-5, -5]))
-        b.set_value("frozen_ground", np.array([0, 0.5]))
-        with self.assertRaisesRegex(ValueError, "0 or 1"):
-            b.update()
-        b.set_value("frozen_ground", np.array([1, 0]))
+        self.assertEqual(b.get_var_units("frost_index"), "K d")
+        index = b.get_value_ptr("frost_index")
         b.update()
+        np.testing.assert_allclose(index, [5 / 24, 5 / 24])
         np.testing.assert_allclose(b.get_value_ptr("snow"), [0.012, 0])
         self.assertEqual(b.get_value_ptr(RUNOFF)[0], 0)
+        self.assertFalse(index.flags.writeable)
+        self.config["initial_states"] = [
+            dict(
+                id=k,
+                states=dict(snow=float(b.get_value_ptr("snow")[i])),
+                memory=dict(frost_index=float(index[i])),
+            )
+            for i, k in reversed(list(enumerate(b.link_ids)))
+        ]
+        self.path.write_text(json.dumps(self.config))
+        other = BmiHlm400()
+        self.addCleanup(other.finalize)
+        other.initialize(str(self.path))
+        for name in b.get_input_var_names():
+            other.set_value(name, b.get_value_ptr(name))
+        b.update_until(10800)
+        other.update()
+        other.update()
+        for name in ("snow", "frost_index", RUNOFF):
+            np.testing.assert_array_equal(
+                b.get_value_ptr(name), other.get_value_ptr(name)
+            )
+        self.assertLess(index[0], index[1])
