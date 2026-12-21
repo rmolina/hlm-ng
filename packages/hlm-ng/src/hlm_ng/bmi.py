@@ -8,9 +8,11 @@ from sys import float_info
 from typing import Any, Generic, Literal, TypeVar, get_type_hints
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ._bmi_config import Config
 from ._bmi_data import BmiData, Variable
+from ._compiled import Native
 from .model import _Formulation
 from .network import LinkId
 from .routing import PowerLawRouting
@@ -40,7 +42,9 @@ class BmiHlm(BmiData, Generic[P, S, F]):
 
     def __init__(self) -> None:
         self._variables = {}
-        self._simulation: Hlm[P, S, F] | None = None
+        self._array_inputs: dict[str, NDArray[np.float64]] = {}
+        self._array_outputs: tuple[NDArray[np.float64], ...] = ()
+        self._simulation: Hlm[P, S, F] | Native | None = None
 
     @property
     def link_ids(self) -> tuple[LinkId, ...]:
@@ -135,8 +139,10 @@ class BmiHlm(BmiData, Generic[P, S, F]):
     def finalize(self) -> None:
         self._simulation = None
         self._variables.clear()
+        self._array_inputs = {}
+        self._array_outputs = ()
 
-    def _active(self) -> Hlm[P, S, F]:
+    def _active(self) -> Hlm[P, S, F] | Native:
         if self._simulation is None:
             raise RuntimeError("Initialize the BMI before advancing")
         return self._simulation
@@ -191,15 +197,42 @@ class BmiHlm(BmiData, Generic[P, S, F]):
 
     def update(self) -> None:
         sim = self._active()
-        forcings = self._inputs()
         if not self._steps:
             sim = self._initial_simulation()
-        step = sim.advance(forcings=forcings, duration=self._dt)
+            native = sim._native
+            if native is not None and native.validate_arrays is not None:
+                # BMI exposes arrays already. Retain just the packed solver for
+                # subsequent intervals, avoiding a Python record per link-hour.
+                native.load(sim)
+                self._array_inputs = {
+                    k: self.get_value_ptr(name) for k, name in self._names.items()
+                }
+                self._array_outputs = tuple(
+                    self.get_value_ptr(k) for k in (*self._state_keys, CHANNEL)
+                )
+                sim = native
+        if isinstance(sim, Native):
+            try:
+                volume = sim.update_arrays(
+                    self._array_inputs, self._array_outputs, self.get_current_time(), self._dt
+                )
+            except ValueError as exc:
+                # Name the BMI field that the forcing provider must populate.
+                for key, values in self._array_inputs.items():
+                    if not np.isfinite(values).all():
+                        raise ValueError(f"Missing or nonfinite input: {self._names[key]}") from exc
+                raise
+            self._runoff[0] = volume / self._area
+        else:
+            self._update_records(sim)
         if not self._steps:
             for key in (*self._land_keys, *self._routing_keys):
                 self.get_value_ptr(key).flags.writeable = False
         self._simulation = sim
         self._steps += 1
+
+    def _update_records(self, sim: Hlm[P, S, F]) -> None:
+        step = sim.advance(forcings=self._inputs(), duration=self._dt)
         self._runoff[0] = step.runoff_depth(area_m2=self._area)
         for key in (*self._state_keys, *self._memory_keys, CHANNEL):
             values = self.get_value_ptr(key)

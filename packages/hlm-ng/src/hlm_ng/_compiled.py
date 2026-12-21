@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Any, get_type_hints
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.integrate import RK45
 
 from .model import Geometry
@@ -192,10 +193,19 @@ class Native:
         state_names = _field_names(hints["states"])
         columns = _field_names(hints["params"])
         inputs = _field_names(hints["forcings"])
+        records = model.records()
+        self.fields = inputs
+        # Array validation is an explicit opt-in. Preserve record constructors
+        # (including any transformations) and interval hooks for other models.
+        record = hints["forcings"]
+        self.validate_arrays = (
+            record.validate_arrays
+            if "validate_arrays" in vars(record) and "memory" not in records
+            else None
+        )
         self.model = model
         self.network = network
         self.parameters = parameters
-        records = model.records()
         self.memory_type = records.get("memory")
         self.state_type = records["states"]
         if _field_names(self.state_type) != state_names:
@@ -209,6 +219,9 @@ class Native:
         self.np = len(columns)
         self.nf = len(inputs)
         index = {k: i for i, k in enumerate(order)}
+        # External arrays stay in network input order, even for a reversed tree.
+        positions = {k: i for i, k in enumerate(network.links)}
+        self.permutation = np.array([positions[k] for k in order], dtype=np.intp)
         self.down = np.empty(self.n, dtype=np.int32)
         self.links = np.empty((self.n, 5 + len(columns)))
         self.inputs = np.empty((self.n, self.ns + 1 + len(inputs)))
@@ -255,6 +268,18 @@ class Native:
                 sim.channel_volumes[k],
                 *self.get_forcing(forcing),
             )
+        self.integrate(sim.time_s, dt)
+        return self.result(sim.time_s + dt, dt, memory)
+
+    def load(self, sim: Any) -> None:
+        """Pack the initial conditions once after any parameter overrides."""
+        for i, k in enumerate(self.network.order):
+            self.inputs[i, : self.ns + 1] = (
+                *self.get_state(sim.states[k]),
+                sim.channel_volumes[k],
+            )
+
+    def integrate(self, start: float, dt: float) -> None:
         error = self.run(
             self.n,
             self.ns,
@@ -268,26 +293,61 @@ class Native:
             self.rows,
             self.callback.address,
         )
+        self.check(error, start)
+
+    def check(self, error: int, start: float) -> None:
+        order = self.network.order
         if error <= -2:
             raise RuntimeError(
-                f"Invalid rates on link {order[-2 - error]!r} at {sim.time_s} s"
+                f"Invalid rates on link {order[-2 - error]!r} at {start} s"
             )
         if error < 0:
             raise RuntimeError("Native solver could not allocate working storage")
         if error:
             raise RuntimeError(
                 f"Native integration failed on link {order[error - 1]!r} "
-                f"at {sim.time_s} s"
+                f"at {start} s"
             )
         if not np.isfinite(self.rows).all() or np.any(self.rows < 0):
             raise RuntimeError("Invalid native solver result")
+
+    def update_arrays(
+        self,
+        inputs: Mapping[str, NDArray[np.float64]],
+        outputs: tuple[NDArray[np.float64], ...],
+        start: float,
+        dt: float,
+    ) -> float:
+        """Keep state in solver order and publish it through stable BMI pointers."""
+        assert self.validate_arrays is not None
+        self.validate_arrays(**inputs)
+        for i, key in enumerate(self.fields, self.ns + 1):
+            values = inputs[key]
+            self.inputs[:, i] = values[0] if values.size == 1 else values[self.permutation]
+        self.integrate(start, dt)
+        # Publish only a successful step. The old state remains in inputs if
+        # integration fails, so the caller can correct the forcing and retry.
+        self.inputs[:, : self.ns + 1] = self.rows[:, : self.ns + 1]
+        for i, dest in enumerate(outputs):
+            dest.flags.writeable = True
+            try:
+                dest[self.permutation] = self.rows[:, i]
+            finally:
+                dest.flags.writeable = False
+        return float(self.rows[-1, -2])
+
+    def result(
+        self, end: float, dt: float, memory: Mapping[LinkId, object]
+    ) -> StepResult[Any]:
+        links = self.network.links
+        order = self.network.order
         states, volumes = {}, {}
         for k, row in zip(order, self.rows.tolist(), strict=True):
             states[k] = self.state_type(*row[: self.ns])
             volumes[k] = row[self.ns]
         # Restore input order even when the file lists downstream links first.
         return StepResult(
-            time_s=sim.time_s + dt,
+            time_s=end,
             duration_s=dt,
             states=MappingProxyType({k: states[k] for k in links}),
             channel_volumes=MappingProxyType({k: volumes[k] for k in links}),

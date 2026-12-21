@@ -235,6 +235,33 @@ class BmiTests(unittest.TestCase):
         np.testing.assert_array_equal(b.get_value_ptr(RUNOFF), q)
         self.assertEqual(b.get_current_time(), 3600)
 
+    def test_retry_preserves_distributed_pet_and_scalar_rain(self) -> None:
+        self.config["forcing_grids"] = {
+            "precipitation": "divide", "potential_et": "hillslope"
+        }
+        self.initialize()
+        b = self.bmi
+        b.set_value(RAIN, np.array([1e-6]))
+        b.set_value(PET, np.array([1e-8, 2e-8]))
+        b.update()
+        pond = b.get_value_ptr("pond")
+        before = pond.copy()
+        b.set_value_at_indices(PET, np.array([1]), np.array([-1.0]))
+        with self.assertRaises(ValueError):
+            b.update()
+        np.testing.assert_array_equal(pond, before)
+        b.set_value_at_indices(PET, np.array([1]), np.array([2e-8]))
+        b.update()
+        self.assertIs(pond, b.get_value_ptr("pond"))
+        self.assertEqual(b.get_current_time(), 7200)
+        expected = pond.copy()
+        b.finalize()
+        self.initialize()
+        b.set_value(RAIN, np.array([1e-6]))
+        b.set_value(PET, np.array([1e-8, 2e-8]))
+        b.update_until(7200)
+        np.testing.assert_array_equal(b.get_value_ptr("pond"), expected)
+
     def test_invalid_configuration(self) -> None:
         original = self.config.copy()
         row = dict(id=7, states={})

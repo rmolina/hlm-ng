@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
+import numpy as np
+from numpy.typing import NDArray
+
 from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import Depth, DepthRate, Dimensionless, Frequency, Velocity
@@ -49,6 +52,15 @@ class Forcings:
 
     def __post_init__(self) -> None:
         nonnegative(precipitation=self.precipitation, potential_et=self.potential_et)
+
+    @staticmethod
+    def validate_arrays(
+        *, precipitation: NDArray[np.float64], potential_et: NDArray[np.float64]
+    ) -> None:
+        """Apply the record checks to whole fields before native integration."""
+        for name, values in (("precipitation", precipitation), ("potential_et", potential_et)):
+            if not np.isfinite(values).all() or np.any(values < 0):
+                raise ValueError(f"{name} must be finite and nonnegative")
 
 
 class Model252(HillslopeModel[Parameters, States, Forcings]):
