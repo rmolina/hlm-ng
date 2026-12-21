@@ -37,7 +37,7 @@ Continue in the same shell, keeping `example` and `work` from that step.
 ```bash
 "$example/pet/build.sh" "$work/pet-build"
 export PET_BUILD="$work/pet-build"
-"$example/run.sh" "$work/july-2021" "$work/results"
+"$example/model252/run.sh" "$work/july-2021" "$work/results"
 ```
 
 [build.sh](build.sh) downloads the pinned NOAA source, verifies its SHA-256
@@ -63,7 +63,7 @@ The archives include the per-divide PET configurations only. Keep
 For a compatibility test, use the same case and a separate output directory.
 
 ```bash
-"$example/run.sh" --bundled-pet "$work/july-2021" "$work/bundled"
+"$example/model252/run.sh" --bundled-pet "$work/july-2021" "$work/bundled"
 ```
 
 This flag skips the library mount and ignores `PET_BUILD`. It requires no

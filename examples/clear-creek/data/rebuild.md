@@ -1,11 +1,14 @@
 # Regenerate Clear Creek inputs
 
-To reproduce the example, use the [two small archives](README.md). The optional
+To reproduce the example, use the [bundled archives](README.md). The optional
 workflows below create new, unpacked cases for the **same week**. They
 leave the original case and archives intact. Install [uv](https://docs.astral.sh/uv/)
 and [prepare the inputs](../README.md#prepare-the-inputs) once. Continue
 from the repository root in the same shell. Both workflows use the
-unpacked case in `$work/july-2021`. You can rebuild the inputs before
+unpacked case in `$work/july-2021`. For the spring case replace
+`july-2021` with `march-2021` and `model252` with `model400` throughout.
+The scripts select the period from the case realization. Use fresh output
+directories for each rebuild. You can rebuild the inputs before
 building PET or running the example.
 
 ## Weather from NOAA AORC
@@ -29,8 +32,7 @@ the national hydrofabric download.
   NGIAB reverses the latitude axis for this aggregation. The hourly files
   retain AORC's original latitude order.
 
-Both inputs cover 169 timestamps from 12 July through 19 July 2021 at
-00:00 UTC, inclusive. The network, mesh, PET configuration and initial
+Both inputs cover 169 timestamps, including midnight at each end of the week. The network, mesh, PET configuration and initial
 states come from the base case.
 
 If you already have NGIAB's AORC grid cache covering the basin and week,
@@ -42,7 +44,7 @@ To run with the regenerated weather after [building PET](../README.md#build-pet-
 use a separate results directory.
 
 ```bash
-"$example/run.sh" "$work/weather" "$work/weather-results"
+"$example/model252/run.sh" "$work/weather" "$work/weather-results"
 ```
 
 ## Networks and rainfall mesh from Hydrography90m
@@ -50,9 +52,10 @@ use a separate results directory.
 > **We recommend skipping this download for the Clear Creek example.**
 > The two Hydrography90m layers total **15.0 GB**. The script extracts
 > about **6.4 MB** of streams and polygons around Clear Creek, then builds
-> a **1.69 MB** watershed GeoPackage. The **0.80 MB** compressed
+> a **1.69 MB** watershed GeoPackage. The **0.74 MB** compressed
 > [domain archive](README.md) already includes the resulting networks,
-> rainfall mesh and [initial states](README.md#initial-states).
+> forcing mesh and mapping. The [initial states](README.md#initial-states)
+> are stored separately.
 
 Download tile `h08v04` (100°W to 80°W, 25°N to 45°N) if you want to
 repeat the spatial preprocessing and lack local copies of the layers.
@@ -86,8 +89,7 @@ the [watershed tools](../../../tools/README.md) with outlet `252475551`
 and a 90 m channel buffer. It assigns 1,653 hillslopes to 34 divides,
 reserves 434 links for t-route and builds the 38,242-triangle NOAA mesh.
 
-The tile describes geometry and connectivity. The 12 July water stores
-and channel conditions came from an earlier simulation. The script checks
+The tile describes geometry and connectivity. The model-specific initial conditions come from the selected case. The script checks
 the exported networks and the order of the restart IDs against the base
 case before attaching those states. A mismatch stops the build. It reuses
 the base hydrofabric, t-route restart, PET configurations and weather.
@@ -97,5 +99,5 @@ To regenerate **both** inputs, use `"$work/weather"` in place of
 run the resulting case with
 
 ```bash
-"$example/run.sh" "$work/domain" "$work/domain-results"
+"$example/model252/run.sh" "$work/domain" "$work/domain-results"
 ```

@@ -1,10 +1,11 @@
-# NOAA rainfall for Clear Creek
+# NOAA forcing for Clear Creek
 
 The [Clear Creek example](../README.md) runs one NOAA NextGen Forcings
 Engine. It reads the archived AORC grids and interpolates
 precipitation to the centers of 38,242 mesh triangles. The example
 weights the triangles by area within each hillslope and converts mm/s to
-m/s. All 34 divides share one hourly field.
+m/s. All 34 divides share one hourly field. Model 400 also receives
+air temperature on the same mesh, converted from kelvin to °C.
 
 The [Docker image](../../../docker/README.md) runs NOAA using NGIAB's
 Python with extra dependencies private to the forcing process. If you use
@@ -38,7 +39,7 @@ GRIB conversion.
 ## Verify two hours
 
 ```bash
-"$example/run.sh" --check-noaa "$work/july-2021"
+"$example/model252/run.sh" --check-noaa "$work/july-2021"
 ```
 
 This runs the same mesh and rainfall code as the full simulation in a
@@ -53,6 +54,11 @@ The expected final line is
 ```text
 NOAA check passed for 38,242 triangles, 1,653 hillslopes and 34 divides.
 ```
+
+For March run `"$example/model400/run.sh" --check-noaa "$work/march-2021"`.
+The first two fields are dry. Their mean hillslope temperatures are
+5.69087 and 5.10426 °C. The check tests both values and verifies grid
+and time alignment.
 
 ESMPy may warn about `coord_sys` when reading the mesh file, and pandas
 may warn about `TimedeltaIndex`. The pinned versions passed both hourly
@@ -69,7 +75,7 @@ a case in a different directory.
 ```bash
 export NOAA_ENV="$HOME/clear-creek-noaa/engine"
 export NOAA_BMI="$HOME/clear-creek-noaa/NextGen_Forcings_Engine_BMI"
-"$example/run.sh" --check-noaa "$work/july-2021"
+"$example/model252/run.sh" --check-noaa "$work/july-2021"
 ```
 
 For another installation, point `NOAA_ENV` to the directory containing

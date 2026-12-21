@@ -7,9 +7,9 @@ water volume exported over the interval and the final state of every
 link. The [BMI adapter](packages/hlm-ng/src/hlm_ng/bmi.py) exposes a
 single network per NextGen divide.
 
-To try Model 252 in NextGen with Docker alone, [build the Clear Creek
-image and run the week offline](docker/README.md). The image includes
-the NOAA forcing engine, corrected PET library and warmed initial states.
+[Run either Clear Creek example with Docker](docker/README.md). The image
+includes the NOAA forcing engine, patched PET and seven days of data.
+Choose summer rainfall with Model 252 or spring snowmelt with Model 400.
 
 | Path | Purpose |
 | --- | --- |
@@ -19,10 +19,9 @@ the NOAA forcing engine, corrected PET library and warmed initial states.
 | [docker](docker/README.md) | Self-contained NGIAB image for the Clear Creek example |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
-| [examples/clear-creek](examples/clear-creek/README.md) | One week of Model 252 in NGIAB with bundled data and initial states, live NOAA forcing and t-route |
+| [examples/clear-creek](examples/clear-creek/README.md) | Two offline NGIAB cases with one shared network, live NOAA forcing and t-route |
 
-`Model252` and `Model400` each implement `HillslopeModel`, the water balance
-of one hillslope. Pass either class to `Hlm` to simulate a network. For BMI,
+`Model252` and `Model400` each define the water balance of one hillslope. Pass either class to `Hlm` to simulate a network. For BMI,
 `BmiHlm252` and `BmiHlm400` bind those same equations to the shared `BmiHlm`
 adapter. Model authors can install `hlm-ng` alone and supply their own
 formulations in a separate package.
@@ -144,7 +143,6 @@ realization's forcing provider or preceding BMI modules.
 | `grid_rain_rate` | 1, one point per hillslope | m/s |
 | `water_potential_evaporation_flux` | 0, one scalar per divide | m/s |
 | `temperature` (Model 400 only) | 1 | °C |
-| `frozen_ground` (Model 400 only) | 1 | 0 or 1 |
 
 All arrays are one-dimensional `float64` buffers. Supply every input before
 the first update. The driver replaces the forcing values as time advances.
@@ -162,7 +160,7 @@ Match `timestep_s` (default 3600) to the realization.
   one PET rate per link. The other choice is `"divide"`.
 - Set `parameters` for land coefficients and `routing` for the power law.
   Both apply across the divide. Model 252 has defaults. For
-  `hlm_models.model400.BmiHlm400` supply all eight land coefficients.
+  `hlm_models.model400.BmiHlm400` supply the eight required coefficients. The frost threshold and snow density ratio have defaults. See [example parameters](examples/clear-creek/model400/parameters.json).
 - Set `initial_states` to a shared record such as `{"pond": 0.002}`, or
   provide one row per link, in any order. For example, the following
   array initializes channel storage on the tributary only.
@@ -174,7 +172,16 @@ Match `timestep_s` (default 3600) to the realization.
 ]
 ```
 
-Each of `network`, `parameters`, `routing` and `initial_states` accepts
+For Model 400, a shared `initial_memory` record such as
+`{"frost_index": 40.0}` sets the initial frost index in degree-days.
+With shared states the index defaults to zero. For a restart, include
+`memory` alongside `states` in **each** row, for example
+
+```json
+{"id": 10, "states": {"snow": 0.03}, "memory": {"frost_index": 45.0}, "channel_m3": 0.4}
+```
+
+Each of `network`, `parameters`, `routing`, `initial_memory` and `initial_states` accepts
 inline JSON or a path to a JSON file relative to the configuration file.
 Omitted stores in Models 252 and 400 start dry. The caller aligns the
 initial conditions with the first forcing interval.
@@ -224,7 +231,7 @@ to the link in cubic metres per second.
 | Formulation | Water stores | Forcings |
 | --- | --- | --- |
 | [Model 252](packages/hlm-models/src/hlm_models/model252.py) | Pond, topsoil, subsurface | Precipitation and PET |
-| [Model 400](packages/hlm-models/src/hlm_models/model400.py) | Static, surface, gravitational, aquifer, snow | Precipitation, PET, air temperature and a frozen-ground flag |
+| [Model 400](packages/hlm-models/src/hlm_models/model400.py) | Static, surface, gravitational, aquifer, snow | Precipitation, PET and air temperature |
 
 Model 252 defaults follow the Clear Creek study. Model 400 requires
 explicit parameters. Its [reference test](tests/test_model400.py) uses
@@ -233,12 +240,36 @@ synthetic inputs and the calculations in the
 We express the prototype's one-minute limits in seconds. This timescale
 applies to the flux equations independently of the integration step.
 
-Two temperature conventions need review before using measured forcings.
-The prototype treats exactly 0 °C as a flag to skip snow processes, so
-precipitation enters as liquid and existing snow stays in storage.
-We retain that convention. We also bound melt from below at zero, which
-changes the prototype when a negative temperature meets a negative melt
-threshold.
+Model 400 treats 0 °C as an ordinary temperature. Below the configured
+threshold precipitation accumulates as snow. At and above the threshold
+precipitation is liquid and any melt is limited by available snow and
+positive air temperature. The [spring example](examples/clear-creek/model400/README.md)
+describes how the model estimates frozen ground.
+
+### Add a discrete state to a hillslope model
+
+Use `HillslopeModel[Parameters, States, Forcings]` when the equations use
+the supplied forcings directly. For a process that updates once per forcing
+interval, follow `Model400` and implement
+`IntervalModel[Parameters, States, Forcings, Memory, EquationInputs]`.
+Define immutable, unit-annotated dataclasses. `Memory()` must supply a
+valid default. Keep water depths in `States`. Discrete memory has its own
+units and contributes nothing to water storage or its derivatives.
+
+1. `on_interval_start(states, memory, params, forcings, geometry, duration)`
+   returns the inputs for this interval and a candidate memory record for
+   the next interval. The duration is in seconds. Use a pure function.
+2. `equations(states, params, forcings, geometry)` takes the prepared
+   `EquationInputs` in its `forcings` argument. RK45 can call it repeatedly
+   with different water stores. The prepared inputs remain fixed.
+3. `Hlm.advance` commits all hillslopes together on success. Use `memory=`
+   at construction for a shared record or an ID-to-record mapping. Read
+   `sim.memory` or `step.memory` to save the next restart.
+
+The BMI adapter discovers the external forcing names from the hook.
+Model 400 exposes `frost_index` as a hillslope array in `K d`, accessible
+through `get_value_ptr`. The internal `frozen_ground` decision stays within
+the model. Each hourly call from NextGen advances the index once.
 
 ## Route runoff through one link
 

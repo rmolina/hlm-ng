@@ -14,7 +14,7 @@ uv sync --locked --all-packages --group geo
 The tests create synthetic data in temporary directories. The workspace
 ignores the top-level `data/` directory and GeoPackages. The
 [Clear Creek example](../examples/clear-creek/README.md) includes its own
-small archives under `examples/clear-creek/data/`. You can run that case
+shared domain archive and two sets of weather and states. Run either case
 without using these tools or downloading source tiles.
 
 ## Start with a prepared GeoPackage

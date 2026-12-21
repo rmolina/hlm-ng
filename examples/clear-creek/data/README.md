@@ -1,22 +1,27 @@
 # Clear Creek example inputs
 
-The two archives supply 243 files for the same Model 252 run. Extract them
-into one new directory with [unpack.sh](unpack.sh). It verifies both
-archives against [SHA256SUMS](SHA256SUMS) before writing any inputs.
+[Unpack](unpack.sh) a shared domain and a pair of model-specific archives
+into each new case directory. Follow the [run instructions](../README.md).
+The script verifies all three archive checksums before extraction.
+Together the five compressed archives occupy about 1.4 MB.
 
-| Archive | Files | Contents |
-| --- | ---: | --- |
-| [domain.tar.xz](domain.tar.xz) | 73 | `fabric.gpkg`, 34 HLM networks with initial states in `hlm/`, the t-route restart in `channels.csv`, 34 PET configurations in `pet/`, `config.yml`, `mesh.nc` and `mapping.npz` |
-| [forcings.tar.xz](forcings.tar.xz) | 170 | 169 hourly AORC grids in `input/` and one NetCDF file of divide weather in `forcings.nc` |
+| Source | Contents |
+| --- | --- |
+| [Shared domain](domain.tar.xz) | Hydrofabric GeoPackage, 34 network configurations, 34 PET configurations, NOAA configuration, mesh and mapping |
+| [Model 252](../model252/data/) | July initial conditions and AORC weather |
+| [Model 400](../model400/data/) | March initial conditions and AORC weather |
 
-Both archives are specific to this week. The forcing files include the
-extra land update at 00:00 UTC on 19 July. See the [run instructions](../README.md)
-for the required environment and [expected discharge](../README.md#read-the-results).
+Each `initial.tar.xz` contains 34 files of hillslope and channel states
+in `hlm/states/` and a t-route restart in `channels.csv`. Each
+`forcings.tar.xz` contains 169 hourly AORC grids in `input/` and
+one NetCDF file of divide weather, `forcings.nc`. The last time is the
+additional land update at 00:00 UTC on the final day. The unpacker
+copies the selected model's parameters, realization and routing settings
+from the same example directory.
 
 ## Initial states
 
-The domain archive supplies the state of the basin at **00:00 UTC on
-12 July 2021**, just before the first update of the example.
+The Model 252 restart describes the basin at 00:00 UTC on 12 July 2021.
 
 We ran Model 252 and t-route through 2019 and 2020 from dry and wet
 initial conditions. We compared hourly storage and discharge to check
@@ -26,10 +31,27 @@ from the dry run's saved states on 1 January.
 To prepare the July restart, we replayed the first 4,608 hours of 2021
 using the saved hillslope rainfall and divide PET. We checked each
 divide's hourly runoff volume against the original run. Each
-`hlm/cat-*.json` stores pond, topsoil and subsurface water depths and
+`hlm/states/cat-*.json` stores pond, topsoil and subsurface water depths and
 channel volume for each hillslope–link pair. We took the flow and depth
 of each of the 34 reaches from the t-route output at the same time and
 saved them in `channels.csv`.
+
+### March initialization
+
+For Model 400 we estimated snow and frost using hourly divide-mean AORC
+precipitation and temperature from 1 October 2020 at 00:00 UTC through
+2 March 2021 at 23:00 UTC. We began with zero snow and frost, applied
+the [frost recurrence](../model400/README.md#how-the-snow-and-frost-calculations-work)
+to the initial snowpack each hour and updated snow by adding snowfall
+or subtracting degree-day melt limited by available snow. We assigned
+each divide's estimates to all its hillslopes. Starting snow water
+equivalent ranged from 23.86 to 37.07 mm, and frost index from 49.14 to
+53.60 degree-days.
+
+We set static storage to 99 mm and aquifer storage to 2 mm. Surface
+and gravitational storage, link volumes and t-route flows and depths
+started at zero. These illustrative conditions permit a short example.
+A full hydrological warm-up is still needed for a research comparison.
 
 The [optional preprocessing workflows](rebuild.md) reuse these states.
 They are specific to the supplied networks, model configuration and start time.
