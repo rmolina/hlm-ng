@@ -32,15 +32,21 @@ RUN --mount=type=bind,source=examples/clear-creek,target=/src \
     done; \
     cp --parents *.py nextgen.sh visualize.sh discharge.html noaa/runtime.sh data/README.md /runtime/example/
 
+FROM awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17 AS ngiab
+
 FROM tools AS packages
+COPY --from=ngiab /root/.cargo/bin/uv /usr/local/bin/uv
+# Install only the two added runtime wheels, retaining NGIAB's scientific stack.
+COPY docker/numba.txt .
+RUN uv pip install --target /build/site --python-version 3.11 --only-binary :all: \
+    --require-hashes --no-deps -r numba.txt
 COPY packages/ packages/
 RUN set -e; for project in hlm-ng hlm-models; do \
-        cd "/build/packages/$project"; \
-        python3 -m hatchling build -t wheel; \
-        python3 -m zipfile -e dist/*.whl /build/site; \
-    done
+        uv build --wheel --python /usr/bin/python3 --out-dir /build/wheels "packages/$project"; \
+    done; \
+    for wheel in wheels/*.whl; do python3 -m zipfile -e "$wheel" /build/site; done
 
-FROM awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17
+FROM ngiab
 LABEL org.opencontainers.image.source="https://github.com/rmolina/hlm-ng"
 # Keep the large NOAA environment cached when the packages or example change.
 COPY --from=weather /runtime/noaa/ /opt/noaa/
@@ -52,10 +58,10 @@ COPY --from=packages /build/site/ /ngen/.venv/lib/python3.11/site-packages/
 COPY --from=example /runtime/ /
 COPY docker/entrypoint.sh /usr/local/bin/hlm-ng
 RUN mkdir /results && chown 1000:1000 /results
+ENV HLM_NG_SOLVER=numba NUMBA_NUM_THREADS=1
 ENV HOME=/tmp PYTHONPATH=/example PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 WORKDIR /cases
 USER 1000:1000
-RUN --network=none /ngen/.venv/bin/python -c 'from hlm_models.model252 import BmiHlm252; from hlm_models.model400 import BmiHlm400' \
-    && /usr/local/bin/hlm-ng --check
+RUN --network=none /usr/local/bin/hlm-ng --check
 ENTRYPOINT ["/usr/local/bin/hlm-ng"]
 CMD ["auto"]

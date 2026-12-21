@@ -54,6 +54,23 @@ case "$command" in
         for model in model252 model400; do
             if [[ $command == --check || $command == "$model --check" || ( $command == "clear-creek --check" && $model == model252 ) ]]; then
                 echo "Checking $model"
+                # Exercise the compiled library and the model callback on one divide.
+                HLM_NG_SOLVER=numba "$NOAA_PYTHON" - "$model" <<'PY'
+from pathlib import Path
+import sys
+
+from hlm_models.model252 import BmiHlm252
+from hlm_models.model400 import BmiHlm400
+
+case = sys.argv[1]
+bmi = {"model252": BmiHlm252, "model400": BmiHlm400}[case]()
+config = next((Path("/cases") / case / "data/hlm").glob("cat-*.json"))
+bmi.initialize(str(config))
+for name in bmi.get_input_var_names():
+    bmi.get_value_ptr(name).fill(0.0)
+bmi.update()
+bmi.finalize()
+PY
                 "${noaa_python[@]}" /example/forcing.py "/cases/$model/data" --check
             fi
         done

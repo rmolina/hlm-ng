@@ -5,6 +5,8 @@
 !packages/*/LICENSE
 !packages/hlm-ng/
 !packages/hlm-ng/pyproject.toml
+!packages/hlm-ng/CMakeLists.txt
+!packages/hlm-ng/_rk45.cpp
 !packages/hlm-ng/src/**
 !packages/hlm-models/
 !packages/hlm-models/pyproject.toml
@@ -36,6 +38,7 @@
 !examples/clear-creek/data/README.md
 !docker/
 !docker/entrypoint.sh
+!docker/numba.txt
 !docker/noaa-runtime.sh
 **/__pycache__
 **/*.pyc

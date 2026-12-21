@@ -22,7 +22,7 @@ docker build --platform linux/amd64 -f docker/Dockerfile -t "$image" .
 The [Dockerfile](Dockerfile) builds both Python packages, verifies the
 input archives, installs NOAA's forcing engine and compiles patched PET.
 The build finishes by running the checks below without network access.
-The tested image occupies about 3.46 GB, including 3.27 GB shared with NGIAB.
+The tested image occupies about 3.64 GB, including 3.27 GB shared with NGIAB.
 The build cache requires additional space because the builder installs
 the full pinned NOAA environment before selecting the runtime files.
 
@@ -112,7 +112,9 @@ You can repeat the checks at any time without an output directory.
 docker run --rm --network none --pull never "$image" --check
 ```
 
-The PET test repeats the same wind inputs and checks the resulting rates.
+For each model, the check compiles its Python equations and advances
+one divide through BMI with zero inputs. The PET test repeats the same
+wind inputs and checks the resulting rates.
 The checks exercise a wet and a dry July hour and two March hours of
 precipitation and air temperature. Look for two `NOAA check passed` messages.
 See the [forcing guide](../examples/clear-creek/noaa/README.md#verify-two-hours)
@@ -155,6 +157,10 @@ flows per reach in `troute/`.
   `hlm-models` run under its Python 3.11 environment. The [July realization](../examples/clear-creek/model252/realization.json)
   selects `BmiHlm252` and the [March realization](../examples/clear-creek/model400/realization.json)
   selects `BmiHlm400` for each of 34 divides.
+- The build compiles the C++17 solver in a separate stage. The base
+  environment lacks Numba. The image adds [Numba 0.65.1 and llvmlite
+  0.47.0](numba.txt) and keeps NGIAB's NumPy 1.26.4. Both runs require
+  the compiled solver (`HLM_NG_SOLVER=numba`).
 - The [PET build](../examples/clear-creek/pet/README.md) replaces the target
   of NGIAB's `libpetbmi.so` link with NOAA revision `6c410f2` and the
   wind-height correction. The runtime test exercises this same library.

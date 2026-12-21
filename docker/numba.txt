@@ -1,0 +1,3 @@
+# CPython 3.11, linux/amd64. NGIAB already provides NumPy and SciPy.
+llvmlite==0.47.0 --hash=sha256:ca14f02e29134e837982497959a8e2193d6035235de1cb41a9cb2bd6da4eedbb
+numba==0.65.1 --hash=sha256:f80ed83774b5173abd6581cd8d2165d1d38e13d2e5c8155c0c0b421784745420

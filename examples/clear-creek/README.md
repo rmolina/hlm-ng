@@ -10,8 +10,10 @@ divides contains its own hillslope–link network. The two cases share
 | [Model 400 · Spring snowmelt](model400/README.md) | 3–10 March | Warmed HLM and t-route restart |
 
 **For the simplest setup, [build and run the Docker image](../../docker/README.md).**
-It includes the NOAA engine and patched PET. The instructions below use a
-host installation of the forcing engine with an existing NGIAB image.
+It includes the NOAA engine, patched PET and compiled RK45 solver.
+The instructions below use a host installation of the forcing engine
+with an existing NGIAB image. That image lacks Numba, so `run.sh`
+uses the slower SciPy reference solver with the same hillslope equations.
 Already have a results directory? [Open the hydrographs or explore the map](#read-the-results).
 
 ## Run from the archived inputs

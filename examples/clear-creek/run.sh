@@ -99,7 +99,7 @@ start_rain "$here" "$data"
 # then pass the same GeoPackage for both divides and nexuses to NextGen.
 docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e PYTHONPATH=/example:/hlm-ng:/hlm-models \
-    -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
+    -e HLM_NG_SOLVER=scipy -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
     -v "$packages/hlm-ng/src:/hlm-ng:ro" -v "$packages/hlm-models/src:/hlm-models:ro" \
     -v "$here:/example:ro" \
     "${case_mount[@]}" -v "$PWD:/case/outputs" -w /case \
