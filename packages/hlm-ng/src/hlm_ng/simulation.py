@@ -132,7 +132,9 @@ class Hlm(Generic[P, S, F]):
 
             assert isinstance(routing, PowerLawRouting)
             try:
-                self._native = Native(model, network, self._parameters, routing)
+                self._native = Native(
+                    model, network, self._parameters, routing, strict=backend == "numba"
+                )
                 return
             except (CompilationError, ImportError, OSError) as exc:
                 if backend == "numba":

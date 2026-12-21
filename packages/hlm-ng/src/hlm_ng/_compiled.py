@@ -162,6 +162,11 @@ _TABLE[:6, 1:6], _TABLE[6, 1:7] = RK45.A, RK45.B
 _TABLE[:, 8], _TABLE[:, 9:] = RK45.E, RK45.P
 
 
+# lru_cache only retains successful calls. Save a short diagnostic for a
+# rejected model, without keeping its traceback or retrying on every divide.
+_rejected: dict[type, str] = {}
+
+
 class Native:
     """Pack one network in topological order. Commit only successful intervals."""
 
@@ -171,9 +176,18 @@ class Native:
         network: Network,
         parameters: Mapping[LinkId, Any],
         routing: PowerLawRouting,
+        *,
+        strict: bool,
     ) -> None:
         self.run = _kernel()
-        self.callback = compile_rates(model)
+        if not strict and model in _rejected:
+            raise CompilationError(_rejected[model])
+        try:
+            self.callback = compile_rates(model)
+        except CompilationError as exc:
+            _rejected[model] = str(exc)
+            raise
+        _rejected.pop(model, None)
         hints = get_type_hints(model.equations)
         state_names = _field_names(hints["states"])
         columns = _field_names(hints["params"])

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 from hlm_models.model252 import Forcings, Model252, Parameters, States
-from hlm_ng import Geometry, Hlm, Rates
+from hlm_ng import Geometry, Hlm, Rates, _compiled
 from hlm_ng.network import Link, LinkId, Network
 from hlm_ng.routing import PowerLawRouting
 
@@ -240,24 +240,39 @@ class HlmTests(unittest.TestCase):
                     raise RuntimeError("outlet failure")
                 return Model252.equations(states, params, forcings, geometry)
 
-        # The call to another Python class cannot be compiled in nopython mode.
-        with (
-            patch.dict(os.environ, HLM_NG_SOLVER="auto"),
-            self.assertWarnsRegex(RuntimeWarning, "will use SciPy") as caught,
-        ):
-            sim = Hlm(
+        def make_simulation() -> Hlm[Parameters, States, Forcings]:
+            return Hlm(
                 model=FailingModel,
                 network=confluence(),
                 parameters=Parameters(),
                 states=States(pond=0.001),
             )
-        warning = str(caught.warning)
+
+        # A failed compilation should cost one attempt across multiple divides.
+        with (
+            patch.dict(os.environ, HLM_NG_SOLVER="auto"),
+            patch.object(
+                _compiled, "compile_rates", wraps=_compiled.compile_rates
+            ) as compile_model,
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("default", RuntimeWarning)
+            sim = make_simulation()
+            self.assertEqual(make_simulation().solver, "scipy")
+            compile_model.assert_called_once_with(FailingModel)
+        self.assertEqual(len(caught), 1)
+        warning = str(caught[0].message)
+        self.assertIn("will use SciPy", warning)
         self.assertIn("FailingModel.equations", warning)
         self.assertIn("TypingError", warning)
         self.assertRegex(warning, r"test_simulation\.py:\d+")
         self.assertIn("Model252.equations(", warning)
         self.assertIn("HLM_NG_SOLVER=numba", warning)
         self.assertNotIn("CPUDispatcher", warning)
+        with patch.dict(os.environ, HLM_NG_SOLVER="numba"):
+            with self.assertRaises(_compiled.CompilationError) as failure:
+                make_simulation()
+            self.assertIsNotNone(failure.exception.__cause__)
         self.assertEqual(sim.solver, "scipy")
         before = sim.advance(forcings=DRY, duration=60)
         with self.assertRaisesRegex(RuntimeError, "outlet failure"):
