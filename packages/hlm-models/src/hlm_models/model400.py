@@ -135,6 +135,12 @@ class Model400(IntervalModel[Parameters, States, Forcings, Memory, EquationInput
     def equations(
         states: States, params: Parameters, forcings: EquationInputs, geometry: Geometry
     ) -> Rates[States]:
+        def _drainage(storage: float, residence_time: float) -> float:
+            """The prototype switches off drainage for residence times below one minute."""
+            return (
+                max(storage, 0.0) / residence_time if residence_time >= _MINUTE else 0.0
+            )
+
         temperature = forcings.temperature
         if temperature < params.temperature_threshold:
             snow_change = forcings.precipitation
@@ -169,11 +175,6 @@ class Model400(IntervalModel[Parameters, States, Forcings, Memory, EquationInput
             runoff=surface + interflow + baseflow,
             actual_et=et,
         )
-
-
-def _drainage(storage: float, residence_time: float) -> float:
-    """The prototype switches off drainage for residence times below one minute."""
-    return max(storage, 0.0) / residence_time if residence_time >= _MINUTE else 0.0
 
 
 class BmiHlm400(BmiHlm[Parameters, States, Forcings]):

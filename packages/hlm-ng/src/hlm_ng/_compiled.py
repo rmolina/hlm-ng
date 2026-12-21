@@ -1,0 +1,283 @@
+"""Map typed model records to a native, per-network RK45 call."""
+
+import ctypes as ct
+import math
+import re
+from collections import namedtuple
+from collections.abc import Callable, Mapping
+from functools import lru_cache
+from importlib import import_module
+from importlib.util import find_spec
+from itertools import pairwise
+from math import fsum
+from operator import attrgetter
+from types import MappingProxyType
+from typing import Any, get_type_hints
+
+import numpy as np
+from scipy.integrate import RK45
+
+from .model import Geometry
+from .network import LinkId, Network
+from .routing import PowerLawRouting
+from .simulation import StepResult
+from .units import _field_names
+
+
+class CompilationError(RuntimeError):
+    """A formulation could not be lowered to a native callback."""
+
+
+def _diagnostic(exc: Exception) -> str:
+    """Extract the inner error before Numba's callback and pipeline context."""
+    # The exception's own location can be the adapter calling equations().
+    # Numba prints the original failing expression first, when available.
+    message = re.sub(r"\x1b\[[0-9;]*m", "", str(exc))
+    detail = type(exc).__name__
+    for text in message.splitlines():
+        if text.strip() and not text.startswith(("Failed in ", "During: ", 'File "')):
+            detail += f": {text.strip()[:300]}"
+            break
+    location = re.search(r'^File "(.+?)", line (\d+):', message, re.MULTILINE)
+    if location:
+        detail += f" at {location[1]}:{location[2]}"
+        snippet = message[location.end() :].split("\n\n", 1)[0]
+        for line, marker in pairwise(snippet.splitlines()):
+            if marker.lstrip().startswith("^") and line.strip():
+                detail += f"\n    {line.strip()[:200]}"
+                break
+    return detail
+
+
+def _reader(nb: Any, record: type) -> Any:
+    """Compile a fixed tuple of loads from a C double buffer, preserving flags."""
+    hints = get_type_hints(record)
+
+    def append(previous: Any, i: int, flag: bool) -> Any:
+        def read(row: Any) -> Any:
+            if flag:
+                return previous(row) + (bool(row[i]),)
+            return previous(row) + (row[i],)
+
+        return nb.njit(inline="always")(read)
+
+    load = nb.njit(inline="always")(lambda row: ())
+    for i, name in enumerate(_field_names(record)):
+        kind = hints[name]
+        if kind not in (float, bool):
+            raise CompilationError(
+                f"Expected float or bool for {record.__name__}.{name}"
+            )
+        load = append(load, i, kind is bool)
+    return load
+
+
+@lru_cache(maxsize=None)
+def compile_rates(model: Any) -> Any:
+    """Keep the callback alive and share it across all instances of a model."""
+    nb = import_module("numba")
+    hints = get_type_hints(model.equations)
+    State = hints["states"]
+    size = len(_field_names(State))
+    if not size or not issubclass(State, tuple):
+        raise CompilationError(
+            "Compiled models require a nonempty NamedTuple of states"
+        )
+
+    # Validation and discrete hooks run once per interval in Python. The
+    # numerical function sees only named fields, with no Python allocations.
+    def view(record: type) -> Any:
+        return namedtuple(record.__name__, _field_names(record))
+
+    Params, Inputs, Geo = map(view, (hints["params"], hints["forcings"], Geometry))
+    states = _reader(nb, State)
+    params = _reader(nb, hints["params"])
+    forcings = _reader(nb, hints["forcings"])
+    equations = nb.njit(model.equations)
+
+    def rates(y: Any, p: Any, f: Any, g: Any, out: Any) -> int:
+        try:
+            result = equations(
+                State(*states(y)),
+                Params(*params(p)),
+                Inputs(*forcings(f)),
+                Geo(g[0], g[1]),
+            )
+            if len(result.derivatives) != size:
+                return 0
+            for i in range(size):
+                out[i] = result.derivatives[i]
+                if not math.isfinite(out[i]):
+                    return 0
+            out[size] = result.actual_et
+            out[size + 1] = result.runoff
+            return int(0 <= out[size] < math.inf and 0 <= out[size + 1] < math.inf)
+        except Exception:
+            # No exception may cross the native boundary.
+            return 0
+
+    ptr = nb.types.CPointer(nb.types.double)
+    try:
+        return nb.cfunc(nb.types.int32(ptr, ptr, ptr, ptr, ptr))(rates)
+    except (nb.core.errors.NumbaError, TypeError, NotImplementedError) as exc:
+        raise CompilationError(
+            f"Numba could not compile {model.__name__}.equations. {_diagnostic(exc)}"
+        ) from exc
+
+
+@lru_cache(maxsize=1)
+def _kernel() -> Any:
+    spec = find_spec("hlm_ng._rk45")
+    if spec is None or spec.origin is None:
+        raise ImportError("Install the hlm-ng wheel to use the compiled solver")
+    advance = ct.CDLL(spec.origin).advance
+    integers = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags="C_CONTIGUOUS")
+    array = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags="C_CONTIGUOUS")
+    advance.argtypes = [ct.c_int] * 4 + [
+        ct.c_double,
+        integers,
+        array,
+        array,
+        array,
+        array,
+        ct.c_void_p,
+    ]
+    advance.restype = ct.c_int
+    return advance
+
+
+def _unpack(names: tuple[str, ...]) -> Callable[[Any], tuple[Any, ...]]:
+    if not names:
+        return lambda record: ()
+    get = attrgetter(*names)
+    if len(names) == 1:
+        return lambda record: (get(record),)
+    return get
+
+
+# Seven stages, with coefficients for error control and quartic interpolation.
+_TABLE = np.zeros((7, 13))
+_TABLE[:6, 0], _TABLE[6, 0] = RK45.C, 1.0
+_TABLE[:6, 1:6], _TABLE[6, 1:7] = RK45.A, RK45.B
+_TABLE[:, 8], _TABLE[:, 9:] = RK45.E, RK45.P
+
+
+class Native:
+    """Pack one network in topological order. Commit only successful intervals."""
+
+    def __init__(
+        self,
+        model: Any,
+        network: Network,
+        parameters: Mapping[LinkId, Any],
+        routing: PowerLawRouting,
+    ) -> None:
+        self.run = _kernel()
+        self.callback = compile_rates(model)
+        hints = get_type_hints(model.equations)
+        state_names = _field_names(hints["states"])
+        columns = _field_names(hints["params"])
+        inputs = _field_names(hints["forcings"])
+        self.model = model
+        self.network = network
+        self.parameters = parameters
+        records = model.records()
+        self.memory_type = records.get("memory")
+        self.state_type = records["states"]
+        if _field_names(self.state_type) != state_names:
+            raise ValueError("Unexpected native state layout")
+        self.get_state = _unpack(state_names)
+        self.get_forcing = _unpack(inputs)
+        get_params = _unpack(columns)
+        order = network.order
+        self.n = len(order)
+        self.ns = len(state_names)
+        self.np = len(columns)
+        self.nf = len(inputs)
+        index = {k: i for i, k in enumerate(order)}
+        self.down = np.empty(self.n, dtype=np.int32)
+        self.links = np.empty((self.n, 5 + len(columns)))
+        self.inputs = np.empty((self.n, self.ns + 1 + len(inputs)))
+        self.rows = np.empty((self.n, self.ns + 3))
+        for i, k in enumerate(order):
+            link = network.links[k]
+            geometry = link.geometry
+            self.down[i] = -1 if link.downstream is None else index[link.downstream]
+            factor = (
+                routing.v_0
+                * (network.drainage_area_m2[k] / 1e6) ** routing.lambda_2
+                / geometry.length_m
+            )
+            self.links[i] = (
+                geometry.area_m2,
+                geometry.length_m,
+                factor,
+                1 / (1 - routing.lambda_1),
+                link.bypass,
+                *get_params(parameters[k]),
+            )
+
+    def step(
+        self, sim: Any, inputs: Mapping[LinkId, Any], dt: float
+    ) -> StepResult[Any]:
+        memory = {}
+        links = self.network.links
+        order = self.network.order
+        for i, k in enumerate(order):
+            forcing = inputs[k]
+            if self.memory_type is not None:
+                forcing, memory[k] = self.model.on_interval_start(
+                    sim.states[k],
+                    sim.memory[k],
+                    self.parameters[k],
+                    forcing,
+                    links[k].geometry,
+                    dt,
+                )
+                if not isinstance(memory[k], self.memory_type):
+                    raise TypeError("Invalid memory returned by on_interval_start")
+            self.inputs[i] = (
+                *self.get_state(sim.states[k]),
+                sim.channel_volumes[k],
+                *self.get_forcing(forcing),
+            )
+        error = self.run(
+            self.n,
+            self.ns,
+            self.np,
+            self.nf,
+            dt,
+            self.down,
+            self.links,
+            self.inputs,
+            _TABLE,
+            self.rows,
+            self.callback.address,
+        )
+        if error <= -2:
+            raise RuntimeError(
+                f"Invalid rates on link {order[-2 - error]!r} at {sim.time_s} s"
+            )
+        if error < 0:
+            raise RuntimeError("Native solver could not allocate working storage")
+        if error:
+            raise RuntimeError(
+                f"Native integration failed on link {order[error - 1]!r} "
+                f"at {sim.time_s} s"
+            )
+        if not np.isfinite(self.rows).all() or np.any(self.rows < 0):
+            raise RuntimeError("Invalid native solver result")
+        states, volumes = {}, {}
+        for k, row in zip(order, self.rows.tolist(), strict=True):
+            states[k] = self.state_type(*row[: self.ns])
+            volumes[k] = row[self.ns]
+        # Restore input order even when the file lists downstream links first.
+        return StepResult(
+            time_s=sim.time_s + dt,
+            duration_s=dt,
+            states=MappingProxyType({k: states[k] for k in links}),
+            channel_volumes=MappingProxyType({k: volumes[k] for k in links}),
+            memory=MappingProxyType({k: memory[k] for k in links} if memory else {}),
+            export_m3=float(self.rows[-1, -2]),
+            evaporation_m3=fsum(self.rows[:, -1]),
+        )
