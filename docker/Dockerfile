@@ -41,6 +41,7 @@ RUN set -e; for project in hlm-ng hlm-models; do \
     done
 
 FROM awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17
+LABEL org.opencontainers.image.source="https://github.com/rmolina/hlm-ng"
 # Keep the large NOAA environment cached when the packages or example change.
 COPY --from=weather /runtime/noaa/ /opt/noaa/
 # Replace the target of NGIAB's existing libpetbmi.so symlink.

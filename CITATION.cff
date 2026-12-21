@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Please cite the version of hlm-ng used in your work."
+type: software
+title: "hlm-ng: Hillslope–link modeling for NextGen"
+authors:
+  - family-names: Molina
+    given-names: Ruben
+    orcid: "https://orcid.org/0000-0003-1548-2578"
+repository-code: "https://github.com/rmolina/hlm-ng"
+version: "0.1.0.dev10"
+license: GPL-3.0-only
+abstract: >-
+  hlm-ng couples hillslope water balances and channel routing to NextGen through
+  the Basic Model Interface. The companion hlm-models package implements
+  Models 252 and 400. The Clear Creek examples include separately licensed
+  data, including Hydrography90m derivatives for noncommercial use.
+keywords:
+  - hydrology
+  - rainfall-runoff modeling
+  - NextGen
+  - Basic Model Interface
+  - hillslope-link models

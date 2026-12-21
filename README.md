@@ -422,3 +422,16 @@ temperature difference.
 These annotations describe ordinary numerical values. They perform no
 conversion or dimensional checks on arithmetic. The model reports its
 internal units independently of any BMI variable names or grids.
+
+## Citation and licensing
+
+Use [CITATION.cff](CITATION.cff) to cite this software. The original code
+in the packages, tools and examples is distributed under the
+[GNU General Public License, version 3 only](LICENSE). The hillslope
+formulations draw on [ifc-hlm](https://github.com/rmolina/ifc-hlm).
+
+Third-party software and data retain their own terms. The
+[Clear Creek data notices](examples/clear-creek/data/README.md#sources-and-changes)
+also apply to data in the Docker image. In particular, Hydrography90m
+derivatives are for noncommercial use. Neither Python distribution
+includes the Clear Creek data.

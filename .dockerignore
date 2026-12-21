@@ -1,6 +1,8 @@
 # Only the two packages, the Clear Creek example and the launcher enter the build.
 **
 !packages/
+!packages/*/README.md
+!packages/*/LICENSE
 !packages/hlm-ng/
 !packages/hlm-ng/pyproject.toml
 !packages/hlm-ng/src/**

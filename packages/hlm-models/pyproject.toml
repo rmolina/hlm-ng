@@ -1,9 +1,26 @@
 [project]
 name = "hlm-models"
-version = "0.1.0.dev5"
-description = "HLM formulations for the hlm-ng framework"
+version = "0.1.0.dev10"
+description = "Hillslope water balances for Models 252 and 400 in hlm-ng"
+readme = "README.md"
+authors = [{ name = "Ruben Molina" }]
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+keywords = ["hydrology", "hillslope", "NextGen", "BMI"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Hydrology",
+    "Typing :: Typed",
+]
 requires-python = ">=3.11"
-dependencies = ["hlm-ng>=0.1.0.dev9"]
+dependencies = ["hlm-ng>=0.1.0.dev10,<0.2"]
+
+[project.urls]
+Repository = "https://github.com/rmolina/hlm-ng"
+Documentation = "https://github.com/rmolina/hlm-ng#readme"
+Issues = "https://github.com/rmolina/hlm-ng/issues"
 
 [tool.uv.sources]
 hlm-ng = { workspace = true }
