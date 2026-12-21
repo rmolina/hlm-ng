@@ -3,11 +3,16 @@
 import os
 import warnings
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass
 from math import fsum, isfinite
 from types import MappingProxyType
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, get_type_hints
 
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from ._series import columns
 from ._solver import LinkResult, solve_link
 from .model import IntervalModel, _Formulation
 from .network import LinkId, Network
@@ -179,6 +184,52 @@ class Hlm(Generic[P, S, F]):
             + self._volumes[k]
             for k, link in self._network.links.items()
         )
+
+    def advance_many(
+        self, *, forcings: Mapping[str, ArrayLike], duration: Duration
+    ) -> NDArray[np.float64]:
+        """Advance a series and return each interval's outlet volume in m³.
+
+        Supply each forcing by field name as (time,) for a shared rate or
+        (time, link) in network input order. Duration is seconds per row.
+        Commit only after the entire series succeeds.
+        """
+        data = columns(self._forcing_type, forcings, len(self._network.links))
+        exports = np.empty(len(next(iter(data.values()))))
+        if self._native is not None and self._native.validate_arrays is not None:
+            # Match repeated calls even for fractional durations. A failed
+            # block only dirties native scratch space, never public state.
+            end = self._time
+            for _ in range(len(exports)):
+                if not isfinite(end + duration) or end + duration <= end:
+                    raise ValueError("Expected a finite positive time increment")
+                end += duration
+            final: StepResult[S] = self._native.series(
+                self, data, duration, end, exports
+            )
+            self._states, self._volumes, self._time = (
+                final.states,
+                final.channel_volumes,
+                final.time_s,
+            )
+        else:
+            # A shallow copy shares immutable records and the solver workspace.
+            # advance replaces snapshots, so even a later failure rolls back
+            # interval memory, stores and time together.
+            trial = copy(self)
+            hints = get_type_hints(self._forcing_type)
+            for t in range(len(exports)):
+                inputs = {}
+                for i, key in enumerate(self._network.links):
+                    row = {}
+                    for name, values in data.items():
+                        value = values[t] if values.ndim == 1 else values[t, i]
+                        row[name] = bool(value) if hints[name] is bool else float(value)
+                    inputs[key] = self._forcing_type(**row)
+                exports[t] = trial.advance(forcings=inputs, duration=duration).export_m3
+            self._states, self._volumes = trial.states, trial.channel_volumes
+            self._memory, self._time = trial.memory, trial.time_s
+        return exports
 
     def advance(
         self, *, forcings: F | Mapping[LinkId, F], duration: Duration

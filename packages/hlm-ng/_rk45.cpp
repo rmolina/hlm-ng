@@ -219,8 +219,9 @@ template <int Width> struct Link {
 // results: final stores, channel volume, exported volume, ET volume
 template <int Width>
 int integrate_network(int n, int ns, int np, int nf, double duration, const int32_t *down,
-                      const double *links, const double *inputs, const double *table,
-                      double *results, Rates rates) noexcept {
+                      const double *links, double *inputs, const double *table, double *results,
+                      Rates rates, size_t steps, const double *series, double *exports,
+                      size_t *completed) noexcept {
     if (!rates || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
     int i = 0;
     try {
@@ -228,21 +229,44 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
         std::vector<History> streams(n);
         std::vector<std::vector<History *>> upstream(n);
         const size_t stride = 5 + np;
-        for (; i < n; ++i) {
+        // One interval for BMI, or a block of intervals for standalone runs.
+        // The topology and RK scratch space are shared across hours, never
+        // across simulations. Dense histories expire at each hour boundary.
+        for (i = 0; i < n; ++i) {
             const int j = down[i];
             if (j != -1 && (j <= i || j >= n)) return -1;
             if (j != -1) upstream[j].push_back(&streams[i]);
-            const auto *g = links + stride * i;
-            const auto *row = inputs + size_t(ns + 1 + nf) * i;
-            // Bypassed reaches only consume interval totals.
-            const bool save = j != -1 && links[stride * j + 4] == 0.;
-            if (save && g[4] != 0.) return -1;
-            Link<Width> link{ns,           ns + 1, ns + 2,      work,  rates,     g + 5,
-                             row + ns + 1, g,      g[0],        g[2],  g[3],      row[ns],
-                             g[4] != 0.,   save,   upstream[i], table, streams[i]};
-            if (!link.solve(duration, row, results + size_t(ns + 3) * i)) return i + 1;
-            for (auto *old : upstream[i])
-                std::vector<Segment>().swap(old->pieces);
+        }
+        for (size_t t = 0; t < steps; ++t) {
+            for (i = 0; i < n; ++i) {
+                const int j = down[i];
+                const auto *g = links + stride * i;
+                auto *row = inputs + size_t(ns + 1 + nf) * i;
+                auto *out = results + size_t(ns + 3) * i;
+                if (series) {
+                    // Carry only the water stores and channel volume. ET,
+                    // local runoff and export start at zero each interval.
+                    if (t) std::copy_n(out, ns + 1, row);
+                    std::copy_n(series + (t * n + i) * nf, nf, row + ns + 1);
+                }
+                streams[i].cursor = 0;
+                // Bypassed reaches only consume interval totals.
+                const bool save = j != -1 && links[stride * j + 4] == 0.;
+                if (save && g[4] != 0.) return -1;
+                Link<Width> link{ns,           ns + 1, ns + 2,      work,  rates,     g + 5,
+                                 row + ns + 1, g,      g[0],        g[2],  g[3],      row[ns],
+                                 g[4] != 0.,   save,   upstream[i], table, streams[i]};
+                if (!link.solve(duration, row, out)) return i + 1;
+                // Intermediate rows in a block never return to NumPy.
+                if (series) {
+                    for (int v = 0; v < ns + 3; ++v)
+                        if (!std::isfinite(out[v]) || out[v] < 0.) return i + 1;
+                }
+                for (auto *old : upstream[i])
+                    std::vector<Segment>().swap(old->pieces);
+            }
+            if (exports) exports[t] = streams.back().exported;
+            if (completed) *completed = t + 1;
         }
         return 0;
     } catch (const std::domain_error &) {
@@ -252,13 +276,22 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
     }
 }
 
-extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
-                       const double *links, const double *inputs, const double *table,
-                       double *results, Rates rates) noexcept {
+extern "C" int advance_many(int n, int ns, int np, int nf, double duration, const int32_t *down,
+                            const double *links, double *inputs, const double *table,
+                            double *results, Rates rates, size_t steps, const double *series,
+                            double *exports, size_t *completed) noexcept {
     // Three extra components accumulate ET, local runoff and channel export.
     const auto solve = ns == 3   ? integrate_network<6>
                        : ns == 5 ? integrate_network<8>
                                  : integrate_network<0>;
-    return solve(n, ns, np, nf, duration, down, links, inputs, table, results, rates);
+    return solve(n, ns, np, nf, duration, down, links, inputs, table, results, rates, steps, series,
+                 exports, completed);
+}
+
+extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
+                       const double *links, double *inputs, const double *table, double *results,
+                       Rates rates) noexcept {
+    return advance_many(n, ns, np, nf, duration, down, links, inputs, table, results, rates, 1,
+                        nullptr, nullptr, nullptr);
 }
 } // namespace hlm

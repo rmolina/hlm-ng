@@ -126,12 +126,13 @@ def compile_rates(model: Any) -> Any:
         ) from exc
 
 
-@lru_cache(maxsize=1)
-def _kernel() -> Any:
+@lru_cache(maxsize=2)
+def _kernel(many: bool = False) -> Any:
     spec = find_spec("hlm_ng._rk45")
     if spec is None or spec.origin is None:
         raise ImportError("Install the hlm-ng wheel to use the compiled solver")
-    advance = ct.CDLL(spec.origin).advance
+    library = ct.CDLL(spec.origin)
+    advance = library.advance_many if many else library.advance
     integers = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags="C_CONTIGUOUS")
     array = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags="C_CONTIGUOUS")
     advance.argtypes = [ct.c_int] * 4 + [
@@ -143,6 +144,13 @@ def _kernel() -> Any:
         array,
         ct.c_void_p,
     ]
+    if many:
+        advance.argtypes += [
+            ct.c_size_t,
+            np.ctypeslib.ndpointer(dtype=np.float64, ndim=3, flags="C_CONTIGUOUS"),
+            np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags="C_CONTIGUOUS"),
+            ct.POINTER(ct.c_size_t),
+        ]
     advance.restype = ct.c_int
     return advance
 
@@ -155,6 +163,8 @@ def _unpack(names: tuple[str, ...]) -> Callable[[Any], tuple[Any, ...]]:
         return lambda record: (get(record),)
     return get
 
+
+_PACK_BYTES = 4 * 1024 * 1024
 
 # Seven stages, with coefficients for error control and quartic interpolation.
 _TABLE = np.zeros((7, 13))
@@ -279,6 +289,52 @@ class Native:
                 sim.channel_volumes[k],
             )
 
+    def series(
+        self,
+        sim: Any,
+        data: Mapping[str, NDArray[np.float64]],
+        dt: float,
+        end: float,
+        exports: NDArray[np.float64],
+    ) -> StepResult[Any]:
+        """Run one independent network, reconstructing records only at the end."""
+        assert self.validate_arrays is not None
+        self.validate_arrays(**data)
+        self.load(sim)
+        kernel = _kernel(many=True)
+        # Avoid an expanded time x link x field copy of a multiyear input.
+        # The C call releases the GIL, so independent simulations can overlap.
+        block = max(1, _PACK_BYTES // (8 * self.n * self.nf))
+        packed = np.empty((min(block, len(exports)), self.n, self.nf))
+        for start in range(0, len(exports), block):
+            target = exports[start : start + block]
+            batch = packed[: len(target)]
+            for j, name in enumerate(self.fields):
+                x = data[name][start : start + block]
+                batch[:, :, j] = x[:, None] if x.ndim == 1 else x[:, self.permutation]
+            if start:
+                self.inputs[:, : self.ns + 1] = self.rows[:, : self.ns + 1]
+            completed = ct.c_size_t()
+            error = kernel(
+                self.n,
+                self.ns,
+                self.np,
+                self.nf,
+                dt,
+                self.down,
+                self.links,
+                self.inputs,
+                _TABLE,
+                self.rows,
+                self.callback.address,
+                len(target),
+                batch,
+                target,
+                ct.byref(completed),
+            )
+            self.check(error, sim.time_s + (start + completed.value) * dt)
+        return self.result(end, dt, {})
+
     def integrate(self, start: float, dt: float) -> None:
         error = self.run(
             self.n,
@@ -305,8 +361,7 @@ class Native:
             raise RuntimeError("Native solver could not allocate working storage")
         if error:
             raise RuntimeError(
-                f"Native integration failed on link {order[error - 1]!r} "
-                f"at {start} s"
+                f"Native integration failed on link {order[error - 1]!r} at {start} s"
             )
         if not np.isfinite(self.rows).all() or np.any(self.rows < 0):
             raise RuntimeError("Invalid native solver result")
@@ -323,7 +378,9 @@ class Native:
         self.validate_arrays(**inputs)
         for i, key in enumerate(self.fields, self.ns + 1):
             values = inputs[key]
-            self.inputs[:, i] = values[0] if values.size == 1 else values[self.permutation]
+            self.inputs[:, i] = (
+                values[0] if values.size == 1 else values[self.permutation]
+            )
         self.integrate(start, dt)
         # Publish only a successful step. The old state remains in inputs if
         # integration fails, so the caller can correct the forcing and retry.
