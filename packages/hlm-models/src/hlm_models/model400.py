@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from math import exp
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from hlm_ng import Geometry, IntervalModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
@@ -63,8 +63,7 @@ class Parameters:
             raise ValueError("Expected a snow/water density ratio in (0, 1]")
 
 
-@dataclass(frozen=True, slots=True)
-class States:
+class States(NamedTuple):
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
     static: Depth = 0.0

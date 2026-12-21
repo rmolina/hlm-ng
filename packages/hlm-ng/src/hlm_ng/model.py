@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any, Generic, TypeVar, get_type_hints
+from typing import Any, Generic, NamedTuple, TypeVar, get_type_hints
 
 from .units import Area, DepthRate, Duration, Length, _derivatives, _field_units
 
@@ -29,8 +29,7 @@ class Geometry:
                 )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Rates(Generic[S]):
+class Rates(NamedTuple, Generic[S]):
     """Instantaneous rates in m/s, all relative to the local hillslope area.
 
     The derivatives use the same fields as the water stores. Runoff is

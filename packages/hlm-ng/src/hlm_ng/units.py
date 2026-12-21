@@ -34,23 +34,28 @@ Dimensionless = Annotated[float, Units("1", per_second="s-1")]
 Flag = Annotated[bool, Units("1")]
 
 
+def _field_names(record: type) -> tuple[str, ...]:
+    if is_dataclass(record):
+        return tuple(field.name for field in fields(record))
+    if issubclass(record, tuple) and hasattr(record, "_fields"):
+        return tuple(record._fields)
+    raise TypeError(f"Expected a dataclass or named tuple, got {record!r}")
+
+
 def _field_units(record: type, *, skip: str | None = None) -> dict[str, Units]:
-    """Read only dataclass fields, allowing unrelated annotation metadata."""
-    if not is_dataclass(record):
-        raise TypeError(f"Expected a dataclass with unit annotations, got {record!r}")
     hints = get_type_hints(record, include_extras=True)
     result: dict[str, Units] = {}
-    for field in fields(record):
-        if field.name == skip:
+    for name in _field_names(record):
+        if name == skip:
             continue
-        hint = hints[field.name]
+        hint = hints[name]
         metadata = get_args(hint)[1:] if get_origin(hint) is Annotated else ()
         units = [item for item in metadata if isinstance(item, Units)]
         if len(units) != 1:
             raise ValueError(
-                f"{record.__name__}.{field.name} needs exactly one Units annotation"
+                f"{record.__name__}.{name} needs exactly one Units annotation"
             )
-        result[field.name] = units[0]
+        result[name] = units[0]
     return result
 
 

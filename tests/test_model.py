@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from math import inf, nan
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm
@@ -18,8 +18,7 @@ class Parameters:
     decay: Frequency
 
 
-@dataclass(frozen=True)
-class Bucket:
+class Bucket(NamedTuple):
     water: Depth
 
 

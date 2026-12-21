@@ -1,7 +1,7 @@
 """Advance a single HLM domain between externally requested times."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from math import fsum, isfinite
 from types import MappingProxyType
 from typing import Any, Generic, TypeVar
@@ -10,7 +10,7 @@ from ._solver import LinkResult, solve_link
 from .model import IntervalModel, _Formulation
 from .network import LinkId, Network
 from .routing import PowerLawRouting, Routing
-from .units import Area, Depth, Discharge, Duration, Volume
+from .units import Area, Depth, Discharge, Duration, Volume, _field_names
 
 P = TypeVar("P")
 S = TypeVar("S")
@@ -89,7 +89,7 @@ class Hlm(Generic[P, S, F]):
             )
         self._memory: Mapping[LinkId, object] = MappingProxyType(initial_memory)
         self._forcing_type: type[F] = hints["forcings"]
-        self._names = tuple(field.name for field in fields(hints["states"]))
+        self._names = _field_names(hints["states"])
         self._parameters = _by_link(network, parameters, hints["params"], "parameters")
         initial = _by_link(network, states, hints["states"], "states")
         volumes = (

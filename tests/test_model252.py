@@ -1,5 +1,4 @@
 import unittest
-from dataclasses import astuple
 from math import fsum, inf, nan
 
 from hlm_models.model252 import Forcings, Model252, Parameters, States
@@ -18,9 +17,15 @@ class Model252Tests(unittest.TestCase):
             Forcings(precipitation=1e-6, potential_et=2e-7),
             GEOMETRY,
         )
-        self.assertAlmostEqual(result.derivatives.pond, 6.639238319327731e-7, delta=1e-20)
-        self.assertAlmostEqual(result.derivatives.topsoil, 9.350137815126042e-8, delta=1e-20)
-        self.assertAlmostEqual(result.derivatives.subsurface, -2.551021008403361e-8, delta=1e-20)
+        self.assertAlmostEqual(
+            result.derivatives.pond, 6.639238319327731e-7, delta=1e-20
+        )
+        self.assertAlmostEqual(
+            result.derivatives.topsoil, 9.350137815126042e-8, delta=1e-20
+        )
+        self.assertAlmostEqual(
+            result.derivatives.subsurface, -2.551021008403361e-8, delta=1e-20
+        )
         self.assertAlmostEqual(result.runoff, 6.8085e-8, delta=1e-20)
         self.assertEqual(result.actual_et, 2e-7)
 
@@ -37,9 +42,11 @@ class Model252Tests(unittest.TestCase):
                 with self.subTest(states=states, pet=pet):
                     forcings = Forcings(precipitation=1e-6, potential_et=pet)
                     rates = Model252.equations(states, Parameters(), forcings, GEOMETRY)
-                    change = fsum(astuple(rates.derivatives))
+                    change = fsum(rates.derivatives)
                     self.assertAlmostEqual(
-                        change + rates.runoff + rates.actual_et, forcings.precipitation, delta=1e-20
+                        change + rates.runoff + rates.actual_et,
+                        forcings.precipitation,
+                        delta=1e-20,
                     )
 
     def test_invalid_inputs(self) -> None:

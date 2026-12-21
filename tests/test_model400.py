@@ -1,5 +1,5 @@
 import unittest
-from dataclasses import astuple, replace
+from dataclasses import replace
 from itertools import product
 from math import fsum
 
@@ -70,9 +70,7 @@ class Model400Tests(unittest.TestCase):
             aquifer=8.024691358024692e-7,
             snow=-1.7361111111111115e-7,
         )
-        for actual, ref in zip(
-            astuple(rates.derivatives), astuple(expected), strict=True
-        ):
+        for actual, ref in zip(rates.derivatives, expected, strict=True):
             self.assertAlmostEqual(actual, ref, delta=2e-19)
         self.assertAlmostEqual(rates.runoff, 2.666049382716051e-7, delta=1e-20)
         self.assertEqual(rates.actual_et, WARM.potential_et)
@@ -101,7 +99,7 @@ class Model400Tests(unittest.TestCase):
         params = replace(
             PARAMS, surface_velocity=100, interflow_time=0, baseflow_time=59
         )
-        states = replace(WET, snow=1e-8, static=1e-9)
+        states = WET._replace(snow=1e-8, static=1e-9)
         rates = Model400.equations(states, params, WARM, GEOMETRY)
         self.assertEqual(rates.derivatives.snow, -states.snow / 60)
         self.assertEqual(rates.actual_et, states.static / 60)
@@ -114,7 +112,7 @@ class Model400Tests(unittest.TestCase):
             with self.subTest(states=states, temperature=temp, frozen=frozen):
                 forcings = replace(WARM, temperature=temp, frozen_ground=frozen)
                 rates = Model400.equations(states, PARAMS, forcings, GEOMETRY)
-                change = fsum(astuple(rates.derivatives))
+                change = fsum(rates.derivatives)
                 self.assertAlmostEqual(
                     change + rates.runoff + rates.actual_et,
                     forcings.precipitation,

@@ -1,6 +1,7 @@
 """Model 252 hillslope equations with the Clear Creek land parameters."""
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from hlm_ng import Geometry, HillslopeModel, Rates
 from hlm_ng.bmi import BmiHlm, Input
@@ -31,8 +32,7 @@ class Parameters:
             raise ValueError("Expected 0 < s_l < h_b")
 
 
-@dataclass(frozen=True, slots=True)
-class States:
+class States(NamedTuple):
     """Stored depths (m), or their derivatives (m/s) in Rates."""
 
     pond: Depth = 0.0
