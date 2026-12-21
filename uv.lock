@@ -225,7 +225,7 @@ wheels = [
 
 [[package]]
 name = "hlm-models"
-version = "0.1.0.dev4"
+version = "0.1.0.dev5"
 source = { editable = "packages/hlm-models" }
 dependencies = [
     { name = "hlm-ng" },
@@ -236,7 +236,7 @@ requires-dist = [{ name = "hlm-ng", editable = "packages/hlm-ng" }]
 
 [[package]]
 name = "hlm-ng"
-version = "0.1.0.dev8"
+version = "0.1.0.dev9"
 source = { editable = "packages/hlm-ng" }
 dependencies = [
     { name = "bmipy" },
