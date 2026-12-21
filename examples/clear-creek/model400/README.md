@@ -41,10 +41,10 @@ have not been evaluated for Clear Creek.
 
 ## Initial conditions
 
-We used the [March initial states](../data/README.md#march-initialization)
-to begin with snow in all 34 divides. The simulation starts with empty
-channels. Allow for initial channel filling when reading early flows.
-Use [t-route settings](troute.yaml) to inspect the routing configuration.
+The [March restart](../data/README.md#march-initialization) includes
+warmed water stores, frost memory and channel states at both routing
+scales. The week continues a simulation that began on 1 January 2019.
+The first hour starts at 00:00 UTC on 3 March 2021.
 
 ## Expected results
 
@@ -61,9 +61,9 @@ UTC interval ends.
 
 | Gage | Weekly mean (m³/s) | Peak (m³/s) | Peak time (UTC) |
 | --- | ---: | ---: | --- |
-| Oxford | 1.56430 | 2.22568 | 7 March 2021, 17:00 |
-| Coralville | 2.98754 | 4.39058 | 7 March 2021, 20:00 |
+| Oxford | 3.23312 | 3.72204 | 7 March 2021, 11:00 |
+| Coralville | 6.42780 | 7.42658 | 7 March 2021, 12:00 |
 
-These values check that the example runs reproducibly. Model skill would
-require a separate comparison with observations using warmed initial
-conditions.
+These values check the simulation against the corresponding week of
+the continuous run. Assessing predictive skill would require observations.
+See [how to inspect the hydrographs and map](../README.md#read-the-results).

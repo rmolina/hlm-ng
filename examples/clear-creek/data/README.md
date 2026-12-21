@@ -3,7 +3,7 @@
 [Unpack](unpack.sh) a shared domain and a pair of model-specific archives
 into each new case directory. Follow the [run instructions](../README.md).
 The script verifies all three archive checksums before extraction.
-Together the five compressed archives occupy about 1.4 MB.
+Together the five compressed archives occupy about 1.5 MB.
 
 | Source | Contents |
 | --- | --- |
@@ -38,20 +38,20 @@ saved them in `channels.csv`.
 
 ### March initialization
 
-For Model 400 we estimated snow and frost using hourly divide-mean AORC
-precipitation and temperature from 1 October 2020 at 00:00 UTC through
-2 March 2021 at 23:00 UTC. We began with zero snow and frost, applied
-the [frost recurrence](../model400/README.md#how-the-snow-and-frost-calculations-work)
-to the initial snowpack each hour and updated snow by adding snowfall
-or subtracting degree-day melt limited by available snow. We assigned
-each divide's estimates to all its hillslopes. Starting snow water
-equivalent ranged from 23.86 to 37.07 mm, and frost index from 49.14 to
-53.60 degree-days.
+The Model 400 restart describes the basin at 00:00 UTC on 3 March 2021.
+We started two histories on 1 January 2019 with different soil water,
+snow and frost conditions. Both had empty channels. We checked
+discharge at both gages and average water storage in each divide. From
+21 August 2019 onward, discharge differences stayed within 1 L/s and
+storage differences within 0.1 mm.
 
-We set static storage to 99 mm and aquifer storage to 2 mm. Surface
-and gravitational storage, link volumes and t-route flows and depths
-started at zero. These illustrative conditions permit a short example.
-A full hydrological warm-up is still needed for a research comparison.
+We retained the initially dry history. From the 15 February 2021 checkpoint
+we advanced all 1,653 hillslopes for 384 hours using the same hourly
+precipitation, temperature and PET. We saved the five water stores,
+local channel volume and frost index of each hillslope–link pair.
+Starting snow water equivalent ranges from 20.98 to 38.83 mm.
+The t-route restart contains the flow and depth of each of the 34 reaches
+at that same midnight. The first example discharge is for 01:00 UTC.
 
 The [optional preprocessing workflows](rebuild.md) reuse these states.
 They are specific to the supplied networks, model configuration and start time.
