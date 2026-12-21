@@ -31,6 +31,8 @@ formulations in a separate package.
 
 From this directory, use [uv](https://docs.astral.sh/uv/) to create the
 environment, run strict type checks and tests, and build both distributions.
+Building `hlm-ng` from source requires a C++17 compiler. The build backend
+can install CMake and Ninja in its isolated environment.
 
 ```sh
 uv sync --locked --all-packages
@@ -45,10 +47,13 @@ See the [release guide](RELEASING.md) for PyPI, Zenodo and Docker Hub.
 
 ## Run a simulation
 
-Try the synthetic storm from the workspace root.
+Try the synthetic storm from the workspace root. The first line shows
+the selected solver. To compare the same storm using SciPy, run the
+second command.
 
 ```sh
 uv run --locked --all-packages python examples/confluence.py
+HLM_NG_SOLVER=scipy uv run --locked --all-packages python examples/confluence.py
 ```
 
 For the smallest possible divide, use a single link and leave its channel
@@ -91,11 +96,63 @@ and `channel_volumes=step.channel_volumes` to the constructor with the
 same link IDs. Elapsed time starts at zero for the new run. The caller
 must resume the forcing series at the corresponding instant.
 
-The reference implementation uses SciPy RK45 internally. Each link
-takes adaptive steps, passing its cumulative exported volume to the
-next link through continuous interpolation. The current implementation
-assumes immutable dataclass records and nonnegative land stores expressed
-as depths in metres. It tracks channel volume separately in cubic metres.
+### Time integration
+
+Each link takes adaptive RK45 steps. Continuous interpolation supplies
+cumulative upstream exports at the times needed by downstream links.
+Land stores are nonnegative depths in metres. Channel volume is tracked
+separately in cubic metres.
+
+By default, C++ integrates the network and Numba compiles the Python
+`equations` function once per model per process. All divides reuse it.
+The optional `on_interval_start` hook runs in Python once per hillslope
+per interval. Inspect `sim.solver` to see which backend was selected.
+
+Set `HLM_NG_SOLVER` before constructing a simulation or initializing BMI.
+
+| Value | Behavior |
+| --- | --- |
+| `auto` (default) | Try the compiled path for named tuple states and `PowerLawRouting`. Warn and explain the reason whenever SciPy is selected. |
+| `numba` | Require the compiled path. Raise an error if unavailable. |
+| `scipy` | Use the Python equations and SciPy RK45 for reference runs or debugging. |
+
+If Numba rejects the equations, the warning includes the compiler's
+diagnosis and, when available, the source file, line and expression.
+Automatic mode remembers the failure for the other divides in this process.
+Rerun with `HLM_NG_SOLVER=numba` to see the full traceback. Explicitly
+selecting `scipy` suppresses the fallback warning.
+
+An integration error stops the interval on either backend. The solver
+never changes during a simulation.
+
+### Define states for the compiled solver
+
+Use a `NamedTuple` for water stores. For example, Model 252 declares
+three depths in metres.
+
+```python
+from typing import NamedTuple
+from hlm_ng.units import Depth
+
+class States(NamedTuple):
+    pond: Depth = 0.0
+    topsoil: Depth = 0.0
+    subsurface: Depth = 0.0
+
+initial = States(topsoil=0.065)
+wetter = initial._replace(pond=0.001)
+```
+
+Both `States` and the framework's `Rates` are immutable named tuples.
+Use `tuple(initial)` for values in field order or `initial._asdict()` for
+a mapping. Parameters, forcings and interval memory can remain frozen
+dataclasses with validation in `__post_init__`.
+
+Keep `equations` compatible with Numba's nopython mode. Read fields by
+name, use numeric or Boolean inputs, and return
+`Rates(derivatives=States(...), runoff=..., actual_et=...)`. The adapter
+supplies named views of the validated parameters, forcings and geometry.
+No C++ model registration is needed.
 
 ## Drive a divide through BMI
 
@@ -200,7 +257,8 @@ equation class to `model`. The adapter reads units from the model. Each
 forcing defaults to its field name on the hillslope grid. Override individual
 names and grids with the `inputs` mapping, as in
 [Model 252](packages/hlm-models/src/hlm_models/model252.py).
-The [one-store test](tests/test_model.py) demonstrates the default binding.
+The [one-store test](tests/test_model.py) shows the complete formulation
+and its default BMI binding using only `hlm-ng`.
 
 ## Evaluate one hillslope
 
@@ -222,7 +280,6 @@ print(rates.runoff)  # 6.8085e-08 m/s, before channel routing
 Each formulation defines its own `Parameters`, `States` and `Forcings` records
 and implements `HillslopeModel.equations`. The caller supplies one set of values
 per hillslope and can reuse a parameter or forcing record across a divide.
-The [one-store example](tests/test_model.py) uses the framework alone.
 
 Store depths are in metres. Each derivative, runoff and actual
 evapotranspiration are in metres per second. For both formulations the
@@ -254,7 +311,8 @@ Use `HillslopeModel[Parameters, States, Forcings]` when the equations use
 the supplied forcings directly. For a process that updates once per forcing
 interval, follow `Model400` and implement
 `IntervalModel[Parameters, States, Forcings, Memory, EquationInputs]`.
-Define immutable, unit-annotated dataclasses. `Memory()` must supply a
+Use frozen, unit-annotated dataclasses for parameters, inputs and memory
+and a named tuple for the water stores. `Memory()` must supply a
 valid default. Keep water depths in `States`. Discrete memory has its own
 units and contributes nothing to water storage or its derivatives.
 
@@ -337,6 +395,8 @@ class LinearReservoir(Routing):
 
 This interface covers laws where current storage determines discharge
 for a fixed link. Use a bypass where another component handles routing.
+Custom routing laws currently use the SciPy solver. Select
+`HLM_NG_SOLVER=scipy` explicitly when running this example through `Hlm`.
 
 ## Build a local network
 
@@ -407,7 +467,7 @@ print(units["rates"]["runoff"])  # m s-1
 print(units["geometry"]["area_m2"])  # m2
 ```
 
-Model authors annotate dataclass fields with aliases from
+Model authors annotate record fields with aliases from
 [`hlm_ng.units`](packages/hlm-ng/src/hlm_ng/units.py). For example,
 `pond: Depth = 0.0` declares both the stored depth and the corresponding
 derivative unit. The same field names appear in `States` and

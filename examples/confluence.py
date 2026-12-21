@@ -16,6 +16,7 @@ def main() -> None:
         ]
     )
     sim = Hlm(model=Model252, network=network, parameters=Parameters(), states=States())
+    print(f"Solver: {sim.solver}")
 
     # The storm wets only one tributary. PET is uniform throughout the domain.
     dry = Forcings(precipitation=0, potential_et=1e-8)

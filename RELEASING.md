@@ -7,6 +7,12 @@ The [release workflow](.github/workflows/release.yml) runs only for
 published, stable GitHub releases of the public `rmolina/hlm-ng` repository
 with the repository variable `RELEASE_ENABLED` set to `true`.
 
+CI builds a Linux x86-64 wheel for `hlm-ng`, audits the native library
+with `auditwheel` and runs the confluence example with
+`HLM_NG_SOLVER=numba` in a clean environment. The `hlm-models` wheel
+contains only Python code. Both packages also ship source archives.
+Building `hlm-ng` from source requires a C++17 compiler.
+
 ## Before the first public release
 
 1. Review [the data terms](examples/clear-creek/data/README.md#sources-and-changes)

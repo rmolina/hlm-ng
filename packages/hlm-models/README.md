@@ -11,6 +11,9 @@ Two hillslope water balances for the **hlm-ng** framework, adapted from
 Use `Model252` or `Model400` with `hlm_ng.Hlm` in Python, or
 `BmiHlm252` or `BmiHlm400` with a Basic Model Interface driver.
 The package depends on **hlm-ng** for channel routing and time integration.
+Both models use named tuples for `States` and the returned `Rates`.
+Use `states._replace(...)` to change a copy of a state. Parameters and
+forcings remain frozen dataclasses.
 
 See the [Python example](https://github.com/rmolina/hlm-ng#run-a-simulation)
 or the [Clear Creek simulations](https://github.com/rmolina/hlm-ng/tree/main/examples/clear-creek)
