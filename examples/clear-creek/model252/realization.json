@@ -1,0 +1,89 @@
+{
+  "global": {
+    "formulations": [
+      {
+        "name": "bmi_multi",
+        "params": {
+          "name": "bmi_multi",
+          "model_type_name": "bmi_multi",
+          "main_output_variable": "land_surface_water__runoff_depth",
+          "forcing_file": "",
+          "init_config": "",
+          "allow_exceed_end_time": true,
+          "modules": [
+            {
+              "name": "bmi_python",
+              "params": {
+                "name": "bmi_python",
+                "python_type": "rain.LiveRain",
+                "model_type_name": "LiveRain",
+                "init_config": "./data/hlm/{{id}}.json",
+                "main_output_variable": "grid_rain_rate",
+                "fixed_time_step": true,
+                "uses_forcing_file": false,
+                "allow_exceed_end_time": true
+              }
+            },
+            {
+              "name": "bmi_c",
+              "params": {
+                "name": "bmi_c",
+                "model_type_name": "PET",
+                "library_file": "/dmod/shared_libs/libpetbmi.so",
+                "registration_function": "register_bmi_pet",
+                "init_config": "./data/pet/{{id}}.txt",
+                "main_output_variable": "water_potential_evaporation_flux",
+                "fixed_time_step": true,
+                "uses_forcing_file": false,
+                "allow_exceed_end_time": true,
+                "variables_names_map": {
+                  "land_surface_radiation~incoming~longwave__energy_flux": "DLWRF_surface",
+                  "land_surface_air__pressure": "PRES_surface",
+                  "atmosphere_air_water~vapor__relative_saturation": "SPFH_2maboveground",
+                  "land_surface_radiation~incoming~shortwave__energy_flux": "DSWRF_surface",
+                  "land_surface_air__temperature": "TMP_2maboveground",
+                  "land_surface_wind__x_component_of_velocity": "UGRD_10maboveground",
+                  "land_surface_wind__y_component_of_velocity": "VGRD_10maboveground"
+                }
+              }
+            },
+            {
+              "name": "bmi_python",
+              "params": {
+                "name": "bmi_python",
+                "python_type": "hlm_models.model252.BmiHlm252",
+                "model_type_name": "BmiHlm252",
+                "init_config": "./data/hlm/{{id}}.json",
+                "main_output_variable": "land_surface_water__runoff_depth",
+                "fixed_time_step": true,
+                "uses_forcing_file": false,
+                "allow_exceed_end_time": true
+              }
+            }
+          ],
+          "uses_forcing_file": false,
+          "output_variables": [
+            "land_surface_water__runoff_depth",
+            "water_potential_evaporation_flux"
+          ]
+        }
+      }
+    ],
+    "forcing": {
+      "path": "./data/forcings.nc",
+      "provider": "NetCDF",
+      "enable_cache": true
+    }
+  },
+  "time": {
+    "start_time": "2021-07-12 00:00:00",
+    "end_time": "2021-07-19 00:00:00",
+    "output_interval": 3600
+  },
+  "output": {
+    "root": "./outputs/ngen"
+  },
+  "routing": {
+    "t_route_config_file_with_path": "./data/troute.yaml"
+  }
+}

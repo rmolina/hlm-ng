@@ -4,11 +4,14 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 [--bundled-pet] DATA_DIRECTORY NEW_OUTPUT_DIRECTORY" >&2
-    echo "       $0 --check-noaa DATA_DIRECTORY" >&2
+    echo "Usage: $0 model252|model400 [--bundled-pet] DATA_DIRECTORY NEW_OUTPUT_DIRECTORY" >&2
+    echo "       $0 model252|model400 --check-noaa DATA_DIRECTORY" >&2
     exit 2
 }
 
+model=${1:-}
+[[ $model =~ ^model(252|400)$ ]] || usage
+shift
 pet=patched
 check_noaa=false
 case ${1:-} in
@@ -22,6 +25,10 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 packages=$(realpath "$here/../../packages")
 data=$(realpath "$1")
+if ! cmp -s "$here/$model/realization.json" "$data/realization.json"; then
+    echo "Unpack the $model data for this launcher." >&2
+    exit 1
+fi
 image=awiciroh/ciroh-ngen-image@sha256:d5ee1a6c15c025f9be2f9ce140dd9cdc2e933bc30f531a41f180d45b15c8ab17
 
 # The host processes AORC NetCDF files. It needs ESMF, but never runs wgrib2.
@@ -79,7 +86,7 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e PYTHONPATH=/example:/hlm-ng:/hlm-models \
     -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
     -v "$packages/hlm-ng/src:/hlm-ng:ro" -v "$packages/hlm-models/src:/hlm-models:ro" \
-    -v "$here:/example:ro" -v "$here/troute.yaml:/case/troute.yaml:ro" \
+    -v "$here:/example:ro" \
     -v "$data:/case/data:ro" -v "$PWD:/case/outputs" -w /case \
     "${pet_mount[@]}" \
     --entrypoint /bin/bash "$image" /example/nextgen.sh 2>&1 | tee ngen.log

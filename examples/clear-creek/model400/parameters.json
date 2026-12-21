@@ -1,0 +1,12 @@
+{
+  "static_capacity": 0.1,
+  "infiltration": 0.0000025,
+  "percolation": 8.333333333333333e-7,
+  "surface_velocity": 0.025,
+  "interflow_time": 172800,
+  "baseflow_time": 1296000,
+  "melt_factor": 3.472222222222222e-8,
+  "temperature_threshold": 1.0,
+  "snow_density_ratio": 0.45,
+  "frost_threshold": 56.0
+}

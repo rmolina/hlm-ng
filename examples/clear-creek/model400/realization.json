@@ -15,8 +15,8 @@
               "name": "bmi_python",
               "params": {
                 "name": "bmi_python",
-                "python_type": "rain.LiveRain",
-                "model_type_name": "LiveRain",
+                "python_type": "rain.LiveWeather",
+                "model_type_name": "LiveWeather",
                 "init_config": "./data/hlm/{{id}}.json",
                 "main_output_variable": "grid_rain_rate",
                 "fixed_time_step": true,
@@ -51,8 +51,8 @@
               "name": "bmi_python",
               "params": {
                 "name": "bmi_python",
-                "python_type": "hlm_models.model252.BmiHlm252",
-                "model_type_name": "BmiHlm252",
+                "python_type": "hlm_models.model400.BmiHlm400",
+                "model_type_name": "BmiHlm400",
                 "init_config": "./data/hlm/{{id}}.json",
                 "main_output_variable": "land_surface_water__runoff_depth",
                 "fixed_time_step": true,
@@ -76,14 +76,14 @@
     }
   },
   "time": {
-    "start_time": "2021-07-12 00:00:00",
-    "end_time": "2021-07-19 00:00:00",
+    "start_time": "2021-03-03 00:00:00",
+    "end_time": "2021-03-10 00:00:00",
     "output_interval": 3600
   },
   "output": {
     "root": "./outputs/ngen"
   },
   "routing": {
-    "t_route_config_file_with_path": "./troute.yaml"
+    "t_route_config_file_with_path": "./data/troute.yaml"
   }
 }

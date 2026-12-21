@@ -15,15 +15,31 @@ import yaml
 from NextGen_Forcings_Engine.bmi_model import NWMv3_Forcing_Engine_BMI_model
 from numpy.typing import NDArray
 
-START = datetime(2021, 7, 12)
+
+def needs_temperature(data: Path) -> bool:
+    """Match the weather arrays to the BMI client selected in the realization."""
+    realization = json.loads((data / "realization.json").read_text())
+    modules = realization["global"]["formulations"][0]["params"]["modules"]
+    client = modules[0]["params"]["python_type"]
+    if client not in ("rain.LiveRain", "rain.LiveWeather"):
+        raise ValueError(f"Unrecognized weather client {client}")
+    return bool(client == "rain.LiveWeather")
+
+
+def start_time(data: Path) -> datetime:
+    window = json.loads((data / "realization.json").read_text())["time"]
+    return datetime.fromisoformat(window["start_time"])
+
+
 # The pinned NextGen release also updates the land models at the end time.
 UPDATES = 168 + 1
 RAIN = "RAINRATE_ELEMENT"
 
 
 def initialize(data: Path) -> Any:
+    start = start_time(data)
     for step in range(UPDATES):
-        stamp = START + timedelta(hours=step)
+        stamp = start + timedelta(hours=step)
         src = data / "input" / f"AORC-OWP_{stamp:%Y%m%d%H}.nc4"
         if not src.is_file():
             raise FileNotFoundError(src)
@@ -35,7 +51,7 @@ def initialize(data: Path) -> Any:
         ScratchDir=str(scratch),
         GeogridIn=str(data / "mesh.nc"),
         DownscalingParamDirs=[str(scratch)],
-        RefcstBDateProc=(START - timedelta(hours=1)).strftime("%Y%m%d%H%M"),
+        RefcstBDateProc=(start - timedelta(hours=1)).strftime("%Y%m%d%H%M"),
     )
     config = Path("forcing.yml").resolve()
     config.write_text(yaml.safe_dump(cfg))
@@ -69,7 +85,11 @@ def load_mesh(
 
 
 def read_hour(
-    engine: Any, step: int, owner: NDArray[np.int64], weight: NDArray[np.float64]
+    engine: Any,
+    start: datetime,
+    step: int,
+    owner: NDArray[np.int64],
+    weight: NDArray[np.float64],
 ) -> NDArray[np.float64]:
     """Convert area-weighted NOAA triangle rates from mm/s to hillslope m/s."""
     # NOAA revision 5c17ceb opens a new hourly log without retiring its predecessor.
@@ -78,7 +98,7 @@ def read_hour(
     if previous is not None and previous is not engine._job_meta.logHandle:
         logging.getLogger("logForcing").removeHandler(previous)
         previous.close()
-    stamp = START + timedelta(hours=step)
+    stamp = start + timedelta(hours=step)
     if engine._job_meta.current_output_date != stamp:
         raise ValueError(f"Expected NOAA rainfall at {stamp}")
     values: NDArray[np.float64] = engine.get_value(RAIN, np.empty(len(owner)))
@@ -89,11 +109,40 @@ def read_hour(
     )
 
 
+def air_temperature(
+    engine: Any, owner: NDArray[np.int64], weight: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Convert NOAA triangle temperatures to area-weighted hillslope degrees C."""
+    field = "T2D_ELEMENT"
+    if (
+        engine.get_var_grid(field) != engine.get_var_grid(RAIN)
+        or engine.get_var_units(field) != "K"
+    ):
+        raise ValueError("Unexpected NOAA air temperature grid or units")
+    kelvin: NDArray[np.float64] = engine.get_value(field, np.empty(len(owner)))
+    if not np.isfinite(kelvin).all() or (kelvin < 180).any() or (kelvin > 340).any():
+        raise ValueError("Invalid air temperature")
+    return np.bincount(owner, weights=weight * (kelvin - 273.15)).astype(
+        np.float64, copy=False
+    )
+
+
 def check(engine: Any, data: Path) -> None:
-    """Exercise a wet hour and a dry hour without starting NextGen."""
+    """Check the first two hourly fields against the bundled AORC inputs."""
     owner, weight, columns = load_mesh(engine, data)
-    wet = read_hour(engine, 0, owner, weight)
-    dry = read_hour(engine, 1, owner, weight)
+    start = start_time(data)
+    if needs_temperature(data):
+        np.testing.assert_equal((len(owner), len(columns)), (38242, 34))
+        for hour, expected in enumerate([5.69086831, 5.10425569]):
+            rates = read_hour(engine, start, hour, owner, weight)
+            temp = air_temperature(engine, owner, weight)
+            np.testing.assert_equal(temp.shape, (1653,))
+            np.testing.assert_allclose(temp.mean(), expected, atol=1e-5, rtol=0)
+            np.testing.assert_equal(np.count_nonzero(rates), 0)
+        print("NOAA check passed for March precipitation and temperature.")
+        return
+    wet = read_hour(engine, start, 0, owner, weight)
+    dry = read_hour(engine, start, 1, owner, weight)
     # Reference values for the unedited Clear Creek archives, 12 July 2021 UTC.
     np.testing.assert_equal((len(owner), len(columns), len(wet)), (38242, 34, 1653))
     np.testing.assert_allclose(
@@ -107,11 +156,15 @@ def check(engine: Any, data: Path) -> None:
 def serve(engine: Any, data: Path, server: socket.socket) -> None:
     owner, weight, columns = load_mesh(engine, data)
     delivered = np.empty((UPDATES, sum(map(len, columns.values()))))
+    start = start_time(data)
+    temperature = np.empty_like(delivered) if needs_temperature(data) else None
     server.settimeout(180)
     server.bind("rain.sock")
     server.listen()
     for step, rates in enumerate(delivered):
-        rates[:] = read_hour(engine, step, owner, weight)
+        rates[:] = read_hour(engine, start, step, owner, weight)
+        if temperature is not None:
+            temperature[step] = air_temperature(engine, owner, weight)
         pending = set(columns)
         while pending:
             with server.accept()[0] as client:
@@ -121,7 +174,13 @@ def serve(engine: Any, data: Path, server: socket.socket) -> None:
                 if cat not in pending or elapsed != step * 3600:
                     raise ValueError(f"Unexpected request for {cat} at {elapsed} s")
                 client.sendall(rates[columns[cat]].astype("<f8").tobytes())
+                if temperature is not None:
+                    client.sendall(
+                        temperature[step, columns[cat]].astype("<f8").tobytes()
+                    )
                 pending.remove(cat)
+    if temperature is not None:
+        np.save("temperature.npy", temperature)
     np.save("rain.npy", delivered)
 
 

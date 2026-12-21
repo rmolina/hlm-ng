@@ -1,4 +1,4 @@
-"""NextGen BMI client for one divide of the shared NOAA precipitation field."""
+"""NextGen BMI client for one divide of the shared NOAA fields."""
 
 import json
 import socket
@@ -9,16 +9,22 @@ import numpy as np
 from hlm_ng._bmi_data import BmiData, Variable
 
 RAIN = "grid_rain_rate"
+TEMP = "temperature"
 
 
 class LiveRain(BmiData):
+    fields = {RAIN: "m s-1"}
+
     def initialize(self, config_file: str) -> None:
         cfg = json.loads(Path(config_file).read_text())
         self._divide = cfg["divide_id"]
         links = cfg["network"]["links"]
         self._count = len(links)
         self._coords = {axis: [row[axis] for row in links] for axis in ("x", "y")}
-        self._variables = {RAIN: Variable(np.zeros(self._count), "m s-1", 1)}
+        self._variables = {
+            k: Variable(np.zeros(self._count), unit, 1)
+            for k, unit in self.fields.items()
+        }
         self._time = 0.0
 
     def update(self) -> None:
@@ -29,7 +35,10 @@ class LiveRain(BmiData):
             client.sendall(request)
             with client.makefile("rb") as stream:
                 rates = np.frombuffer(stream.read(), dtype="<f8")
-        self.set_value(RAIN, rates)
+        for name, values in zip(
+            self.fields, rates.reshape(len(self.fields), self._count), strict=True
+        ):
+            self.set_value(name, values)
         self._time += self.get_time_step()
 
     def update_until(self, time: float) -> None:
@@ -47,8 +56,8 @@ class LiveRain(BmiData):
     def get_input_var_names(self) -> tuple[()]:  # type: ignore[override]
         return ()
 
-    def get_output_var_names(self) -> tuple[str]:
-        return (RAIN,)
+    def get_output_var_names(self) -> tuple[str, ...]:  # type: ignore[override]
+        return tuple(self.fields)
 
     def get_current_time(self) -> float:
         return self._time
@@ -64,3 +73,9 @@ class LiveRain(BmiData):
 
     def get_time_units(self) -> str:
         return "s"
+
+
+class LiveWeather(LiveRain):
+    """Serve the same mesh order for both precipitation and air temperature."""
+
+    fields = {RAIN: "m s-1", TEMP: "degC"}
