@@ -1,0 +1,53 @@
+name: Publish a stable release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'rmolina/hlm-ng' &&
+      !github.event.repository.private &&
+      !github.event.release.prerelease &&
+      vars.RELEASE_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  pypi:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  docker:
+    needs: verify
+    if: vars.DOCKERHUB_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: dockerhub
+    env:
+      IMAGE: rdmolina/ngiab-hlm:${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and check both examples offline
+        run: |
+          docker build --platform linux/amd64 -f docker/Dockerfile -t "$IMAGE" .
+          docker run --rm --network none --pull never "$IMAGE" --check
+      - name: Push only the versioned image
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username rdmolina --password-stdin
+          docker push "$IMAGE"

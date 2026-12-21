@@ -41,6 +41,7 @@ uv build --all-packages
 
 The tests cover imports, typing metadata, reference rates and local water
 balances. Build products go to `dist/` and stay outside version control.
+See the [release guide](RELEASING.md) for PyPI, Zenodo and Docker Hub.
 
 ## Run a simulation
 
