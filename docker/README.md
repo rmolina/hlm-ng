@@ -75,14 +75,10 @@ on the local machine. Docker downloads the pinned Tethys image on
 first use. Map tiles need internet access. When the server is ready,
 open [Clear Creek](http://127.0.0.1:8080/?model_run_id=Clear-Creek).
 
-1. Select `land_surface_water__runoff_depth` and press **Play**.
-   Each polygon shows one hydrofabric divide. Switch to
-   `water_potential_evaporation_flux` for PET.
-2. Search for `cat-1091166` (Oxford) or `cat-1091169` (Coralville).
-   Choose t-route **flow** for simulated discharge in m³/s.
-3. Press **Ctrl+C** in the launching terminal to stop the server.
-   The original results stay on disk. For another port, use
-   `bash "$results/visualize.sh" 8081` and follow the printed address.
+Select runoff depth and press **Play**. See the
+[Clear Creek map guide](../examples/clear-creek/README.md#explore-the-map)
+to find the gages, view PET or use another port. Press **Ctrl+C** in
+the launching terminal to stop the server.
 
 The launcher streams a copy of the required configuration, catchment
 CSVs and routing NetCDF into a separate container. It binds to

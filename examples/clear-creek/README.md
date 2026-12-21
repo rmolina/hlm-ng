@@ -12,6 +12,7 @@ divides contains its own hillslope–link network. The two cases share
 **For the simplest setup, [build and run the Docker image](../../docker/README.md).**
 It includes the NOAA engine and patched PET. The instructions below use a
 host installation of the forcing engine with an existing NGIAB image.
+Already have a results directory? [Open the hydrographs or explore the map](#read-the-results).
 
 ## Run from the archived inputs
 
@@ -105,10 +106,45 @@ The bundled library has [known calculation errors](pet/README.md).
 
 ## Read the results
 
-Open `discharge.html` in a browser to compare the two simulated hydrographs.
-The page works offline. Use the slider or arrow keys to inspect any hour.
-For the interactive NGIAB map, run `bash visualize.sh` in the results
-directory on the Docker host. See the [map instructions](../../docker/README.md#explore-the-map).
+Both the Docker menu and the host launchers save the same views for
+Models 252 and 400. For the commands above, open `$work/july-results`
+or `$work/march-results`. For the Docker menu, open the host directory
+you mounted at `/results`.
+
+### Compare discharge at the two gages
+
+Open **`discharge.html`** in a browser to see the simulated hydrographs,
+weekly means, peak magnitudes and peak times at Oxford and Coralville.
+Move over the curves or use the slider and arrow keys to inspect any
+hour. You can share this file on its own. It works offline without Docker.
+
+### Explore the map
+
+From a terminal in the results directory on the host, run
+
+```bash
+bash visualize.sh
+```
+
+This starts the [NGIAB visualizer](https://github.com/CIROH-UA/ngiab-client)
+in a temporary Docker container. Docker downloads the pinned Tethys image
+on first use. Map tiles need internet access.
+
+1. Open [Clear Creek](http://127.0.0.1:8080/?model_run_id=Clear-Creek).
+   If port 8080 is busy, run `bash visualize.sh 8081` and open the printed address.
+2. Select `land_surface_water__runoff_depth` and press **Play**.
+   Switch to `water_potential_evaporation_flux` for PET. The map shows
+   the 34 hydrofabric divides and their reaches. Individual hillslope
+   states remain internal to the model.
+3. Search for `cat-1091166` (Oxford) or `cat-1091169` (Coralville).
+   Choose t-route **flow** for simulated discharge in m³/s.
+4. Press **Ctrl+C** in the terminal to stop the viewer. The results stay on disk.
+
+Keep `config/`, `ngen/` and `troute/` alongside `visualize.sh` when
+moving or sharing the map. For older Docker runs, see
+[how to add the views without rerunning the model](../../docker/README.md#add-the-views-to-an-earlier-run).
+
+### Inspect the data files
 
 Open `gages.csv` in the chosen output directory. It lists each hourly
 interval end in UTC and simulated discharge in m³/s at Oxford

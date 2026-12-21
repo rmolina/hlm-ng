@@ -26,3 +26,4 @@ Compare values at the precision shown. Repeated t-route runs with identical
 inflows and restart files differed by up to 1.17 × 10⁻⁷ m³/s in our tests.
 Both peak magnitudes and times agreed. If the peaks differ, check that `pet-mode.txt`
 contains `patched` and that you used the unedited inputs.
+See [how to inspect the hydrographs and map](../README.md#read-the-results).
