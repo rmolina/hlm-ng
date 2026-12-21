@@ -11,8 +11,12 @@
 !examples/clear-creek/
 !examples/clear-creek/*.py
 !examples/clear-creek/nextgen.sh
-!examples/clear-creek/realization.json
-!examples/clear-creek/troute.yaml
+!examples/clear-creek/model*/
+!examples/clear-creek/model*/*.json
+!examples/clear-creek/model*/troute.yaml
+!examples/clear-creek/model*/data/
+!examples/clear-creek/model*/data/*.tar.xz
+!examples/clear-creek/model*/data/SHA256SUMS
 !examples/clear-creek/noaa/
 !examples/clear-creek/noaa/*.sh
 !examples/clear-creek/noaa/linux-64.txt

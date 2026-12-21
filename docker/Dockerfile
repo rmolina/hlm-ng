@@ -24,10 +24,13 @@ RUN ./pet/build.sh /build/patched
 FROM tools AS example
 # Assemble the case and launcher files without shipping archives or installers.
 RUN --mount=type=bind,source=examples/clear-creek,target=/src \
-    cd /src && mkdir -p /runtime/case /runtime/example \
-    && ./data/unpack.sh /runtime/case/data \
-    && cp --parents data/README.md troute.yaml /runtime/case/ \
-    && cp --parents *.py nextgen.sh realization.json noaa/runtime.sh /runtime/example/
+    set -e; cd /src; mkdir -p /runtime/example; \
+    for model in model252 model400; do \
+        case_dir="/runtime/cases/$model"; mkdir -p "$case_dir"; \
+        ./data/unpack.sh "$model" "$case_dir/data"; \
+        ln -s /results "$case_dir/outputs"; \
+    done; \
+    cp --parents *.py nextgen.sh noaa/runtime.sh data/README.md /runtime/example/
 
 FROM tools AS packages
 COPY packages/ packages/
@@ -47,11 +50,11 @@ COPY --from=pet /build/patched/check /build/patched/source/LICENSE \
 COPY --from=packages /build/site/ /ngen/.venv/lib/python3.11/site-packages/
 COPY --from=example /runtime/ /
 COPY docker/entrypoint.sh /usr/local/bin/hlm-ng
-RUN mkdir /results && chown 1000:1000 /results && ln -s /results /case/outputs
+RUN mkdir /results && chown 1000:1000 /results
 ENV HOME=/tmp PYTHONPATH=/example PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-WORKDIR /case
+WORKDIR /cases
 USER 1000:1000
 RUN --network=none /ngen/.venv/bin/python -c 'from hlm_models.model252 import BmiHlm252; from hlm_models.model400 import BmiHlm400' \
-    && /usr/local/bin/hlm-ng clear-creek --check
+    && /usr/local/bin/hlm-ng --check
 ENTRYPOINT ["/usr/local/bin/hlm-ng"]
-CMD ["clear-creek"]
+CMD ["auto"]
