@@ -14,6 +14,11 @@ shows how to run a simulation and define a new model.
 The [Clear Creek examples](https://github.com/rmolina/hlm-ng/tree/main/examples/clear-creek)
 include separate input data and NextGen configurations.
 
+For standalone time series, `Hlm.advance_many` accepts forcing arrays
+by field name and returns the outlet volume for each interval in m³.
+See the [independent divides example](https://github.com/rmolina/hlm-ng/blob/main/examples/parallel.py)
+for running separate networks concurrently.
+
 The default solver combines C++ RK45 integration with Numba-compiled
 Python equations. Set `HLM_NG_SOLVER=scipy` for the reference solver.
 Building from source requires a C++17 compiler and CMake.

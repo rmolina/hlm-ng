@@ -20,6 +20,7 @@ Both start from warmed states and save [offline hydrographs and a map launcher](
 | [docker](docker/README.md) | Self-contained NGIAB image for the Clear Creek example |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
+| [examples/parallel.py](examples/parallel.py) | Standalone forcing series on two independent divides |
 | [examples/clear-creek](examples/clear-creek/README.md) | Two offline NGIAB cases with one shared network, live NOAA forcing and t-route |
 
 `Model252` and `Model400` each define the water balance of one hillslope. Pass either class to `Hlm` to simulate a network. For BMI,
@@ -96,6 +97,39 @@ and `channel_volumes=step.channel_volumes` to the constructor with the
 same link IDs. Elapsed time starts at zero for the new run. The caller
 must resume the forcing series at the corresponding instant.
 
+### Standalone forcing series
+
+Call `sim.advance_many` for a series of equal intervals. Supply a mapping
+from the model's forcing field names to arrays. Each field can have one
+value per interval or one per interval and link. Columns follow the input
+order of `network.links`. For example, continue the preceding simulation
+with three hourly rates in m/s.
+
+```python
+volume = sim.advance_many(
+    forcings={
+        "precipitation": [1e-6, 0.0, 0.0],
+        "potential_et": [1e-8, 1e-8, 1e-8],
+    },
+    duration=3600,
+)
+print(volume / 3600)  # Mean outlet discharge for each hour in m³/s
+```
+
+The return value is a one-dimensional array of interval exports in m³.
+The simulation retains the final states, channel volumes, memory and time.
+A failed call leaves the simulation at its starting point. Use shorter
+calls to save intermediate checkpoints or `advance` to inspect each step.
+
+The [parallel example](examples/parallel.py) assigns each independent
+divide to a worker. Select the pool size to fit your CPU allocation.
+Never advance the same simulation concurrently. NextGen already manages
+its own BMI instances and uses the usual single-interval interface.
+
+```sh
+uv run --locked --all-packages python examples/parallel.py
+```
+
 ### Time integration
 
 Each link takes adaptive RK45 steps. Continuous interpolation supplies
@@ -107,6 +141,20 @@ By default, C++ integrates the network and Numba compiles the Python
 `equations` function once per model per process. All divides reuse it.
 The optional `on_interval_start` hook runs in Python once per hillslope
 per interval. Inspect `sim.solver` to see which backend was selected.
+
+Model 252 passes arrays directly to the compiled solver. In a standalone
+series it packs bounded blocks of intervals and releases the Python GIL
+while solving each block. Models with an interval hook, including Model
+400, call `advance` once per row so that memory updates at every boundary.
+The SciPy backend also advances one interval at a time.
+
+Model authors may opt into the array path for models without an interval
+hook. Define a static `validate_arrays` method directly on the forcing
+record, as in [Model 252](packages/hlm-models/src/hlm_models/model252.py).
+It receives one keyword per forcing, must raise on invalid values and
+must leave the arrays unchanged. It replaces constructing individual
+records, so use it only if those constructors perform validation alone.
+Other models continue to use their usual forcing constructors.
 
 Set `HLM_NG_SOLVER` before constructing a simulation or initializing BMI.
 
