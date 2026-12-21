@@ -1,0 +1,55 @@
+name: Test and build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.15'
+          python-version: '3.11'
+      - name: Check types, models, archived examples and preparation tools
+        run: |
+          uv sync --locked --all-packages --group geo
+          .venv/bin/mypy
+          .venv/bin/python -m unittest discover -s tests -v
+          .venv/bin/python -m unittest discover -s tools/tests -v
+      - name: Validate citation, source archives and wheels
+        run: |
+          uvx --python 3.11 cffconvert@2.0.0 --validate
+          uv build --all-packages
+          uvx --python 3.11 twine@7.0.0 check --strict dist/*.whl dist/*.tar.gz
+      - name: Test installed wheels outside the workspace environment
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          uv venv --python 3.11 "$RUNNER_TEMP/wheels"
+          py="$RUNNER_TEMP/wheels/bin/python"
+          uv pip install --python "$py" dist/*.whl
+          "$py" -I .github/check_dist.py "$RELEASE_TAG"
+          "$py" -I -m unittest discover -s tests -p test_packages.py
+          "$py" -I examples/confluence.py
+      - name: Keep the tested distributions for release
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
