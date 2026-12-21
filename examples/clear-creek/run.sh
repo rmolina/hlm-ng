@@ -89,6 +89,7 @@ mkdir "$2"
 cd "$2"
 mkdir ngen troute
 echo "$pet" >pet-mode.txt
+echo "$model" >model.txt
 
 start_rain "$here" "$data"
 
@@ -106,3 +107,4 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
     --entrypoint /bin/bash "$image" /example/nextgen.sh 2>&1 | tee ngen.log
 
 finish_rain "$here"
+"${noaa_python[@]}" "$here/report.py" "$data" "$(dirname "$CASE_REALIZATION")"

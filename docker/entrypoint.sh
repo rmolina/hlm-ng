@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: hlm-ng [menu | model252 | model400 | shell | --check]"
+    echo "Usage: hlm-ng [menu | model252 | model400 | report | shell | --check]"
     echo "Mount an empty writable directory at /results for a seven-day run."
 }
 
@@ -41,6 +41,14 @@ if [[ $command == menu ]]; then choose; fi
 case "$command" in
     -h|--help) usage; exit 0 ;;
     shell) exec /bin/bash ;;
+    report)
+        # Add the views to an earlier Docker run without changing its simulation files.
+        cd /results
+        model=$(cat model.txt)
+        case "$model" in model252|model400) ;; *) usage; exit 2 ;; esac
+        data=/cases/$model/data
+        exec /ngen/.venv/bin/python /example/report.py "$data" "$data"
+        ;;
     --check|"clear-creek --check"|"model252 --check"|"model400 --check")
         LD_LIBRARY_PATH=/dmod/shared_libs /opt/pet/check /opt/pet/test-config.txt
         for model in model252 model400; do
@@ -67,3 +75,4 @@ echo "$command" >model.txt
 start_rain /example "$CASE_DIR/data"
 /bin/bash /example/nextgen.sh 2>&1 | tee ngen.log
 finish_rain /example
+/ngen/.venv/bin/python /example/report.py "$CASE_DIR/data" "$CASE_DIR/data"

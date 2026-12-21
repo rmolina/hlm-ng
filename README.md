@@ -10,6 +10,7 @@ single network per NextGen divide.
 [Run either Clear Creek example with Docker](docker/README.md). The image
 includes the NOAA forcing engine, patched PET and seven days of data.
 Choose summer rainfall with Model 252 or spring snowmelt with Model 400.
+Both start from warmed states and save [offline hydrographs and a map launcher](docker/README.md#view-the-results).
 
 | Path | Purpose |
 | --- | --- |

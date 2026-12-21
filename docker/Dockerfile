@@ -30,7 +30,7 @@ RUN --mount=type=bind,source=examples/clear-creek,target=/src \
         ./data/unpack.sh "$model" "$case_dir/data"; \
         ln -s /results "$case_dir/outputs"; \
     done; \
-    cp --parents *.py nextgen.sh noaa/runtime.sh data/README.md /runtime/example/
+    cp --parents *.py nextgen.sh visualize.sh discharge.html noaa/runtime.sh data/README.md /runtime/example/
 
 FROM tools AS packages
 COPY packages/ packages/

@@ -1,8 +1,13 @@
 # Run Clear Creek in one container
 
-Build the image once, then choose a week at the terminal. Both cases
+Choose a week at the terminal. Both cases
 include local AORC data, 34 hydrofabric divides and 1,653 hillslope–link
 pairs. The host needs Docker and Bash on Linux x86-64.
+
+If you have the image locally, set `image` to its tag and skip to
+[Choose an example](#choose-an-example). Running and viewing the
+examples requires no source checkout. If someone sent you the results
+directory, skip to [View the results](#view-the-results).
 
 ## Build once
 
@@ -42,12 +47,66 @@ HLM-NG examples
 3. Open shell
 ```
 
-[Model 252](../examples/clear-creek/model252/README.md) starts from a
-warmed July restart. [Model 400](../examples/clear-creek/model400/README.md)
-starts in March with estimated snow and frost and illustrative soil
-and channel conditions. Both choices run one week offline. Option 3
+[Model 252](../examples/clear-creek/model252/README.md) starts on 12 July.
+[Model 400](../examples/clear-creek/model400/README.md) starts on 3 March.
+Both run one week offline from warmed HLM and t-route states. Option 3
 opens Bash in `/cases` with both example directories available.
 Use `/ngen/.venv/bin/python` for the installed packages.
+
+## View the results
+
+Open **`discharge.html`** in the printed results directory with a browser.
+This single file contains both simulated hydrographs, peak times and
+weekly means. Point at the curves or use the slider to compare Oxford
+and Coralville at any hour. It works offline, even without Docker.
+The same values are in `gages.csv`.
+
+### Explore the map
+
+On the Docker host, use the same `results` variable as above, or set
+it to the path of a completed run. Run
+
+```bash
+bash "$results/visualize.sh"
+```
+
+This starts a temporary [NGIAB visualizer](https://github.com/CIROH-UA/ngiab-client)
+on the local machine. Docker downloads the pinned Tethys image on
+first use. Map tiles need internet access. When the server is ready,
+open [Clear Creek](http://127.0.0.1:8080/?model_run_id=Clear-Creek).
+
+1. Select `land_surface_water__runoff_depth` and press **Play**.
+   Each polygon shows one hydrofabric divide. Switch to
+   `water_potential_evaporation_flux` for PET.
+2. Search for `cat-1091166` (Oxford) or `cat-1091169` (Coralville).
+   Choose t-route **flow** for simulated discharge in m³/s.
+3. Press **Ctrl+C** in the launching terminal to stop the server.
+   The original results stay on disk. For another port, use
+   `bash "$results/visualize.sh" 8081` and follow the printed address.
+
+The launcher streams a copy of the required configuration, catchment
+CSVs and routing NetCDF into a separate container. It binds to
+`127.0.0.1` only and removes the container on exit. Keep `config/`,
+`ngen/` and `troute/` with the launcher. The map shows 34 divides
+and the associated reaches. Individual hillslope states are internal
+to the model.
+
+### Add the views to an earlier run
+
+For a completed Clear Creek Docker example with `model.txt`, `gages.csv`,
+`ngen/` and `troute/`, set `results` to that directory and use the updated
+image. This rebuilds the viewing files without rerunning the model.
+
+```bash
+docker run --rm --network none --pull never \
+    --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$results,dst=/results" "$image" report
+```
+
+Use this only with the matching Clear Creek domain and dates. A report
+preserves the original discharge, including for older March runs that
+started with estimated states. To use the warmed restart, run
+`model400` in a new directory.
 
 ## Check the installation
 

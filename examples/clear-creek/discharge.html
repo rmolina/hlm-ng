@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clear Creek, Iowa · Hourly discharge</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f7;color:#142f42;font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{margin:4vh auto;padding:clamp(16px,4vw,44px);background:white;max-width:1050px;border-top:5px solid #096f72}
+header,section{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h1{margin:4px 0;font-size:clamp(25px,4vw,36px);line-height:1.2;letter-spacing:-.03em}
+small{color:#006762;font-weight:700;text-transform:uppercase;letter-spacing:.09em}
+p{margin:0;color:#466173}
+section{padding:12px 0;border-top:1px solid #dce4e7;margin-top:24px}
+svg{display:block;width:100%;touch-action:pan-y;font-size:15px;fill:#486379}
+input{width:92%;margin:0 2% 14px 6%;accent-color:#0c6d71;cursor:pointer}
+table{border-collapse:collapse;width:100%;text-align:right}
+td,th{border-top:1px solid #dce4e7;padding:10px 0 10px 6px}
+td:first-child,th:first-child{padding-left:0;text-align:left}
+th{font-size:.85em;color:#506b78;font-weight:600}
+.ox{color:#046d78}.cv{color:#b14c22}
+footer{margin-top:20px;font-size:.88em;color:#516578}
+@media(max-width:600px){main{margin:0}table,section{font-size:13px}svg{font-size:20px}}
+</style>
+<main>
+<header><div><small id="label">Clear Creek, Iowa</small><h1>Hourly discharge</h1></div><p id="period"></p></header>
+<section><strong id="hour"></strong><b class="ox" id="ox"></b><b class="cv" id="cv"></b></section>
+<svg id="chart" viewBox="0 0 930 312" role="img" aria-label="Hourly simulated discharge in cubic metres per second at Oxford and Coralville"></svg>
+<input type="range" min="0" value="0" aria-label="Inspect an hourly interval end">
+<table>
+<thead><tr><th>Gage</th><th>Mean (m³/s)</th><th>Peak (m³/s)</th><th>Peak time (UTC)</th></tr></thead>
+<tbody></tbody></table>
+<footer>Simulated discharge from t-route. Times mark the ends of hourly intervals.
+Move across the chart or use the slider and arrow keys to inspect the series.
+The underlying values are in gages.csv.
+<details>
+<summary style="margin-top:12px;cursor:pointer;color:#046d78">Explore the divide map in Docker</summary>
+In the original results folder, run <code>bash visualize.sh</code> from a terminal.
+Open the printed address, choose runoff depth and press Play.
+Search for <code>cat-1091166</code> (Oxford) or <code>cat-1091169</code> (Coralville)
+and choose t-route flow. The map requires internet access for tiles.
+Press Ctrl+C in the terminal to stop the server.
+</details></footer>
+</main>
+<script>
+const run = /*RUN_DATA*/;
+const flows = run.flows, n = flows.length;
+const el = id => document.getElementById(id);
+const chart = el('chart'), slider = document.querySelector('input');
+const stamp = h => new Date(Date.parse(run.start) + h*3600000);
+const date = h => stamp(h).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+const time = i => date(i+1)+' · '+stamp(i+1).toISOString().slice(11,16);
+el('label').textContent += '  /  HLM Model '+run.model;
+el('period').textContent = date(0)+' – '+date(n)+' '+stamp(n).getUTCFullYear()+' · UTC';
+const topQ = Math.max(1,Math.ceil(Math.max(...flows.flat())/4))*4;
+const x = h => 56+854*h/n, y = q => 267-240*q/topQ;
+let svg='';
+for(let i=0; i<=4; i++){
+  const q=topQ*i/4;
+  svg+='<path stroke="#dce4e7" d="M56 '+y(q)+'H910"/><text x="44" y="'+(y(q)+5)+'" text-anchor="end">'+q+'</text>';
+}
+for(let h=0; h<=n; h+=24){
+  svg+='<text x="'+x(h)+'" y="298" text-anchor="'+(h===n?'end':'middle')+'">'+date(h)+'</text>';
+}
+const names=['Oxford','Coralville'], colors=['#046d78','#b14c22'];
+let selected=0;
+names.forEach((site,k)=>{
+  const q=flows.map(pair=>pair[k]), peak=Math.max(...q), idx=q.indexOf(peak);
+  if(k===1) selected=idx;
+  svg+='<polyline fill="none" stroke="'+colors[k]+'" stroke-width="3.3" stroke-linejoin="round" points="'+
+       q.map((v,i)=>x(i+1)+','+y(v)).join(' ')+'"/>';
+  const row=document.querySelector('tbody').insertRow();
+  for(const value of [site,(q.reduce((a,b)=>a+b)/n).toFixed(5),peak.toFixed(5),time(idx)]){
+    row.insertCell().textContent=value;
+  }
+  row.cells[0].style.color=colors[k];
+});
+chart.innerHTML=svg+'<path id="cursor" stroke="#536c7a" stroke-dasharray="4 4"/>'+
+  colors.map((c,k)=>'<circle id="dot'+k+'" r="5" fill="'+c+'" stroke="white" stroke-width="2"/>').join('');
+slider.max=n-1;
+function show(i){
+  slider.value=i;
+  el('cursor').setAttribute('d','M'+x(i+1)+' 10V267');
+  el('hour').textContent=time(i)+' UTC';
+  flows[i].forEach((q,k)=>{
+    const dot=el('dot'+k);
+    dot.setAttribute('cx',x(i+1));
+    dot.setAttribute('cy',y(q));
+    el(k?'cv':'ox').textContent=names[k]+'  '+q.toFixed(3)+' m³/s';
+  });
+}
+function inspect(event){
+  const px=new DOMPoint(event.clientX,event.clientY).matrixTransform(chart.getScreenCTM().inverse()).x;
+  show(Math.max(0,Math.min(n-1,Math.round((px-56)*n/854)-1)));
+}
+chart.onpointermove=inspect;
+chart.onpointerdown=inspect;
+slider.oninput=()=>show(Number(slider.value));
+show(selected);
+</script>
+</html>

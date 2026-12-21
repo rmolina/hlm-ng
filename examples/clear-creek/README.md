@@ -7,7 +7,7 @@ divides contains its own hillslope–link network. The two cases share
 | Example | Week in 2021, starting and ending at 00:00 UTC | Initial conditions |
 | --- | --- | --- |
 | [Model 252 · Summer rainfall](model252/README.md) | 12–19 July | Warmed HLM and t-route restart |
-| [Model 400 · Spring snowmelt](model400/README.md) | 3–10 March | Estimated snow and frost with illustrative soil and channel states |
+| [Model 400 · Spring snowmelt](model400/README.md) | 3–10 March | Warmed HLM and t-route restart |
 
 **For the simplest setup, [build and run the Docker image](../../docker/README.md).**
 It includes the NOAA engine and patched PET. The instructions below use a
@@ -15,7 +15,7 @@ host installation of the forcing engine with an existing NGIAB image.
 
 ## Run from the archived inputs
 
-The [bundled archives](data/README.md) supply both cases in about 1.4 MB.
+The [bundled archives](data/README.md) supply both cases in about 1.5 MB.
 You can skip the two-year July warm-up and the 15 GB Hydrography90m download.
 The data README lists the source terms, including the noncommercial license
 for Hydrography90m. The [optional rebuild guide](data/rebuild.md) explains
@@ -104,6 +104,11 @@ The bundled library has [known calculation errors](pet/README.md).
   runoff depth per hour. t-route routes the contributions between divides.
 
 ## Read the results
+
+Open `discharge.html` in a browser to compare the two simulated hydrographs.
+The page works offline. Use the slider or arrow keys to inspect any hour.
+For the interactive NGIAB map, run `bash visualize.sh` in the results
+directory on the Docker host. See the [map instructions](../../docker/README.md#explore-the-map).
 
 Open `gages.csv` in the chosen output directory. It lists each hourly
 interval end in UTC and simulated discharge in m³/s at Oxford
