@@ -33,6 +33,10 @@ jobs:
         run: |
           uvx --python 3.11 cffconvert@2.0.0 --validate
           uv build --all-packages
+          # Replace the local C++ wheel with the audited manylinux wheel.
+          mkdir -p "$RUNNER_TEMP/native"
+          mv dist/hlm_ng-*-linux_x86_64.whl "$RUNNER_TEMP/native/"
+          uvx --python 3.11 --with patchelf auditwheel@6.8.2 repair --wheel-dir dist "$RUNNER_TEMP"/native/*.whl
           uvx --python 3.11 twine@7.0.0 check --strict dist/*.whl dist/*.tar.gz
       - name: Test installed wheels outside the workspace environment
         env:

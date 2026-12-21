@@ -23,5 +23,9 @@ Documentation = "https://github.com/rmolina/hlm-ng#readme"
 Issues = "https://github.com/rmolina/hlm-ng/issues"
 
 [build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=0.11.6"]
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+wheel.py-api = "py3"
+sdist.include = ["CMakeLists.txt", "_rk45.cpp"]

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.15)
+project(hlm_ng LANGUAGES CXX)
+# The solver exposes a C ABI. It does not depend on Python's headers or ABI.
+add_library(_rk45 MODULE _rk45.cpp)
+target_compile_features(_rk45 PRIVATE cxx_std_17)
+set_target_properties(_rk45 PROPERTIES PREFIX "")
+if(MSVC)
+  set_target_properties(_rk45 PROPERTIES SUFFIX ".pyd" WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  target_compile_options(_rk45 PRIVATE /fp:strict)
+else()
+  target_compile_options(_rk45 PRIVATE -ffp-contract=off)
+endif()
+install(TARGETS _rk45 LIBRARY DESTINATION hlm_ng)

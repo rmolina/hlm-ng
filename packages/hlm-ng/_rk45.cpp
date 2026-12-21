@@ -1,0 +1,244 @@
+// Dormand-Prince RK45 for a single HLM interval. The Python adapter supplies
+// the SciPy tableau, local network and a Numba callback for the land rates.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+namespace hlm {
+using std::abs;
+using std::int32_t;
+using std::max;
+using std::min;
+using std::size_t;
+using Vec = std::vector<double>;
+using Rates = int (*)(const double *, const double *, const double *, const double *, double *);
+
+// One set of stage buffers per call, reused across all links and retries.
+struct Work {
+    Vec y, trial, atol, errors, scale, k[7];
+    explicit Work(int n) : y(n), trial(n), atol(n), errors(n), scale(n) {
+        for (auto &stage : k)
+            stage.resize(n);
+    }
+};
+
+struct Segment {
+    double start, dt, initial;
+    std::array<double, 4> c{};
+    double at(double t) const {
+        const double u = std::clamp((t - start) / dt, 0., 1.);
+        return initial + dt * u * (c[0] + u * (c[1] + u * (c[2] + u * c[3])));
+    }
+};
+
+// Only the integrated export needs a dense history. An adaptive solver
+// may query an earlier time after rejecting a trial step.
+struct History {
+    std::vector<Segment> pieces;
+    size_t cursor = 0;
+    double exported = 0;
+    double at(double t) {
+        while (cursor && t < pieces[cursor].start)
+            --cursor;
+        while (cursor + 1 < pieces.size() && t >= pieces[cursor + 1].start)
+            ++cursor;
+        return pieces[cursor].at(t);
+    }
+};
+
+struct Link {
+    const int N, ET, RUNOFF, Q;
+    Work &work;
+    Rates rates;
+    const double *params, *forcing, *geometry;
+    double area, factor, power, volume;
+    bool bypass, save_history;
+    const std::vector<History *> &parents;
+    const double *table;
+    History &history;
+
+    void rhs(double t, const Vec &y, Vec &out) const {
+        if (rates(y.data(), params, forcing, geometry, out.data()) != 1)
+            throw std::domain_error("invalid model rates");
+        out[Q] = 0.;
+        out[RUNOFF] *= area;
+        if (!bypass) {
+            double upstream = 0;
+            for (auto *h : parents)
+                upstream += h->at(t);
+            double storage = volume + upstream + y[RUNOFF] - y[Q];
+            out[Q] = std::pow(factor * max(0., storage), power);
+        }
+    }
+
+    // Root-mean-square error for the same variables as the Python integrator.
+    double norm(const Vec &x, const Vec &scale) const {
+        double sum = 0;
+        for (int i = 0; i < N; ++i) {
+            double r = x[i] / scale[i];
+            sum += r * r;
+        }
+        return std::sqrt(sum / N);
+    }
+
+    double first_step(double dt, const Vec &y, const Vec &f, const Vec &atol) const {
+        auto &scale = work.scale;
+        auto &trial = work.trial;
+        for (int i = 0; i < N; ++i)
+            scale[i] = atol[i] + 1.e-8 * abs(y[i]);
+        const double a = norm(y, scale), b = norm(f, scale);
+        const double h = min(dt, (a < 1e-5 || b < 1e-5) ? 1e-6 : .01 * a / b);
+        for (int i = 0; i < N; ++i)
+            trial[i] = y[i] + h * f[i];
+        auto &change = work.k[1];
+        rhs(h, trial, change);
+        for (int i = 0; i < N; ++i)
+            change[i] -= f[i];
+        const double c = max(b, norm(change, scale) / h);
+        const double estimate = c <= 1e-15 ? max(1e-6, 1e-3 * h) : std::pow(.01 / c, .2);
+        return min({100 * h, dt, estimate});
+    }
+
+    bool integrate(Vec &y, double duration, double limit, double depth_tol) const {
+        auto &atol = work.atol;
+        auto &next = work.trial;
+        auto &k = work.k;
+        std::fill(atol.begin(), atol.end(), depth_tol);
+        atol[RUNOFF] = atol[Q] = 1e-9;
+        rhs(0., y, k[0]);
+        double t = 0., h = first_step(duration, y, k[0], atol);
+        bool rejected = false;
+        // Table rows contain the stage time, seven weights, an error
+        // coefficient and four coefficients for dense interpolation.
+        for (int attempt = 0; t < duration; ++attempt) {
+            const double minimum = 10 * (std::nextafter(t, INFINITY) - t);
+            if (attempt >= 2000000 || !std::isfinite(h) || (rejected && h < minimum)) return false;
+            const double end = min(duration, t + max(minimum, min(h, limit)));
+            h = end - t;
+            if (!(h > 0)) return false;
+            for (int s = 1; s < 7; ++s) {
+                const double *row = table + 13 * s;
+                auto &sum = work.errors;
+                std::fill(sum.begin(), sum.end(), 0.);
+                for (int j = 0; j < s; ++j)
+                    for (int i = 0; i < N; ++i)
+                        sum[i] += row[1 + j] * k[j][i];
+                for (int i = 0; i < N; ++i)
+                    next[i] = y[i] + h * sum[i];
+                rhs(t + row[0] * h, next, k[s]);
+            }
+            auto &errors = work.errors;
+            auto &scale = work.scale;
+            for (int i = 0; i < N; ++i) {
+                double delta = 0;
+                for (int j = 0; j < 7; ++j)
+                    delta += table[j * 13 + 8] * k[j][i];
+                errors[i] = delta * h;
+                scale[i] = atol[i] + 1.e-8 * max(abs(y[i]), abs(next[i]));
+            }
+            const double error = norm(errors, scale);
+            if (!std::isfinite(error)) return false;
+            double growth = error == 0. ? 10. : std::clamp(.9 * std::pow(error, -.2), .2, 10.);
+            if (error < 1.) {
+                if (save_history) {
+                    Segment step{t, h, y[Q]};
+                    for (int j = 0; j < 7; ++j)
+                        for (int i = 0; i < 4; ++i)
+                            step.c[i] += table[13 * j + 9 + i] * k[j][Q];
+                    history.pieces.push_back(step);
+                }
+                y.swap(next);
+                t = end;
+                k[0].swap(k[6]);
+                if (rejected) growth = min(growth, 1.);
+                rejected = false;
+            } else {
+                rejected = true;
+            }
+            h *= growth;
+        }
+        return true;
+    }
+
+    bool solve(double duration, const double *initial, double *result) const {
+        auto &y = work.y;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            history.pieces.clear();
+            std::fill(y.begin(), y.end(), 0.);
+            std::copy_n(initial, ET, y.begin());
+            if (!integrate(y, duration, attempt ? duration / 64 : duration,
+                           attempt == 2 ? 1e-16 : 1e-14))
+                return false;
+            if (!std::all_of(y.begin(), y.end(), [](double v) { return std::isfinite(v); }))
+                return false;
+            if (*std::min_element(y.begin(), y.begin() + RUNOFF) >= -1e-12) break;
+            if (attempt == 2) return false;
+        }
+        double deficit = 0.;
+        for (int i = 0; i < RUNOFF; ++i) {
+            if (y[i] < 0) {
+                deficit -= y[i];
+                y[i] = 0.;
+            }
+        }
+        auto largest = std::max_element(y.begin(), y.begin() + RUNOFF);
+        *largest = max(0., *largest - deficit);
+        double incoming = 0.;
+        for (auto *parent : parents)
+            incoming += parent->exported;
+        const double remaining = bypass ? 0. : volume + incoming + y[RUNOFF] - y[Q];
+        history.exported = bypass ? incoming + y[RUNOFF] : y[Q];
+        if (!std::isfinite(remaining) || !std::isfinite(history.exported) || remaining < -1.e-8 ||
+            history.exported < 0)
+            return false;
+        // Returned row: depths, channel volume, exported volume, ET volume.
+        std::copy_n(y.begin(), ET, result);
+        result[ET] = max(0., remaining);
+        result[RUNOFF] = history.exported;
+        result[Q] = y[ET] * area;
+        return true;
+    }
+};
+
+// The caller validates shapes. Each row contains:
+// links: area, length, routing factor and power, bypass flag, parameters
+// inputs: initial stores, channel volume, forcings
+// results: final stores, channel volume, exported volume, ET volume
+extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
+                       const double *links, const double *inputs, const double *table,
+                       double *results, Rates rates) noexcept {
+    if (!rates || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
+    int i = 0;
+    try {
+        Work work(ns + 3);
+        std::vector<History> streams(n);
+        std::vector<std::vector<History *>> upstream(n);
+        const size_t stride = 5 + np;
+        for (; i < n; ++i) {
+            const int j = down[i];
+            if (j != -1 && (j <= i || j >= n)) return -1;
+            if (j != -1) upstream[j].push_back(&streams[i]);
+            const auto *g = links + stride * i;
+            const auto *row = inputs + size_t(ns + 1 + nf) * i;
+            // Bypassed reaches only consume interval totals.
+            const bool save = j != -1 && links[stride * j + 4] == 0.;
+            if (save && g[4] != 0.) return -1;
+            Link link{ns + 3,  ns,           ns + 1, ns + 2,      work,  rates,
+                      g + 5,   row + ns + 1, g,      g[0],        g[2],  g[3],
+                      row[ns], g[4] != 0.,   save,   upstream[i], table, streams[i]};
+            if (!link.solve(duration, row, results + size_t(ns + 3) * i)) return i + 1;
+            for (auto *old : upstream[i])
+                std::vector<Segment>().swap(old->pieces);
+        }
+        return 0;
+    } catch (const std::domain_error &) {
+        return -2 - i;
+    } catch (...) {
+        return -1;
+    }
+}
+} // namespace hlm
