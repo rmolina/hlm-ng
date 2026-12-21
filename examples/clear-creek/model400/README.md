@@ -45,3 +45,25 @@ We used the [March initial states](../data/README.md#march-initialization)
 to begin with snow in all 34 divides. The simulation starts with empty
 channels. Allow for initial channel filling when reading early flows.
 Use [t-route settings](troute.yaml) to inspect the routing configuration.
+
+## Expected results
+
+The supplied weather has zero precipitation during the 168 routed
+intervals. Rising temperatures release water stored earlier as snow.
+The frost index evolves throughout the week and stays below 56 degree-days
+on every hillslope. This case demonstrates snowmelt. The
+[freeze and thaw tests](../../../tests/test_model400.py) exercise the
+frozen-ground branch separately.
+
+With the archived data, default example parameters and patched PET,
+look for the following simulated values in `gages.csv`. Times are
+UTC interval ends.
+
+| Gage | Weekly mean (m³/s) | Peak (m³/s) | Peak time (UTC) |
+| --- | ---: | ---: | --- |
+| Oxford | 1.56430 | 2.22568 | 7 March 2021, 17:00 |
+| Coralville | 2.98754 | 4.39058 | 7 March 2021, 20:00 |
+
+These values check that the example runs reproducibly. Model skill would
+require a separate comparison with observations using warmed initial
+conditions.
