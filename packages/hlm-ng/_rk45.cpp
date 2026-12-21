@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace hlm {
@@ -14,15 +15,21 @@ using std::int32_t;
 using std::max;
 using std::min;
 using std::size_t;
-using Vec = std::vector<double>;
 using Rates = int (*)(const double *, const double *, const double *, const double *, double *);
 
-// One set of stage buffers per call, reused across all links and retries.
-struct Work {
+// Specialize common stage widths so the compiler can unroll the RK sums.
+// Width zero keeps arbitrary model sizes on the same algorithm. All buffers
+// are private to the call, including when independent divides run concurrently.
+template <int Width> struct Work {
+    using Vec = std::conditional_t<Width == 0, std::vector<double>, std::array<double, Width>>;
     Vec y, trial, atol, errors, scale, k[7];
-    explicit Work(int n) : y(n), trial(n), atol(n), errors(n), scale(n) {
-        for (auto &stage : k)
-            stage.resize(n);
+    explicit Work(int n) {
+        if constexpr (Width == 0) {
+            for (auto *v : {&y, &trial, &atol, &errors, &scale})
+                v->resize(n);
+            for (auto &stage : k)
+                stage.resize(n);
+        }
     }
 };
 
@@ -50,9 +57,11 @@ struct History {
     }
 };
 
-struct Link {
-    const int N, ET, RUNOFF, Q;
-    Work &work;
+template <int Width> struct Link {
+    using Vec = typename Work<Width>::Vec;
+    const int ET, RUNOFF, Q;
+    int size() const { return Width ? Width : Q + 1; }
+    Work<Width> &work;
     Rates rates;
     const double *params, *forcing, *geometry;
     double area, factor, power, volume;
@@ -78,25 +87,25 @@ struct Link {
     // Root-mean-square error for the same variables as the Python integrator.
     double norm(const Vec &x, const Vec &scale) const {
         double sum = 0;
-        for (int i = 0; i < N; ++i) {
+        for (int i = 0; i < size(); ++i) {
             double r = x[i] / scale[i];
             sum += r * r;
         }
-        return std::sqrt(sum / N);
+        return std::sqrt(sum / size());
     }
 
     double first_step(double dt, const Vec &y, const Vec &f, const Vec &atol) const {
         auto &scale = work.scale;
         auto &trial = work.trial;
-        for (int i = 0; i < N; ++i)
+        for (int i = 0; i < size(); ++i)
             scale[i] = atol[i] + 1.e-8 * abs(y[i]);
         const double a = norm(y, scale), b = norm(f, scale);
         const double h = min(dt, (a < 1e-5 || b < 1e-5) ? 1e-6 : .01 * a / b);
-        for (int i = 0; i < N; ++i)
+        for (int i = 0; i < size(); ++i)
             trial[i] = y[i] + h * f[i];
         auto &change = work.k[1];
         rhs(h, trial, change);
-        for (int i = 0; i < N; ++i)
+        for (int i = 0; i < size(); ++i)
             change[i] -= f[i];
         const double c = max(b, norm(change, scale) / h);
         const double estimate = c <= 1e-15 ? max(1e-6, 1e-3 * h) : std::pow(.01 / c, .2);
@@ -125,15 +134,15 @@ struct Link {
                 auto &sum = work.errors;
                 std::fill(sum.begin(), sum.end(), 0.);
                 for (int j = 0; j < s; ++j)
-                    for (int i = 0; i < N; ++i)
+                    for (int i = 0; i < size(); ++i)
                         sum[i] += row[1 + j] * k[j][i];
-                for (int i = 0; i < N; ++i)
+                for (int i = 0; i < size(); ++i)
                     next[i] = y[i] + h * sum[i];
                 rhs(t + row[0] * h, next, k[s]);
             }
             auto &errors = work.errors;
             auto &scale = work.scale;
-            for (int i = 0; i < N; ++i) {
+            for (int i = 0; i < size(); ++i) {
                 double delta = 0;
                 for (int j = 0; j < 7; ++j)
                     delta += table[j * 13 + 8] * k[j][i];
@@ -208,13 +217,14 @@ struct Link {
 // links: area, length, routing factor and power, bypass flag, parameters
 // inputs: initial stores, channel volume, forcings
 // results: final stores, channel volume, exported volume, ET volume
-extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
-                       const double *links, const double *inputs, const double *table,
-                       double *results, Rates rates) noexcept {
+template <int Width>
+int integrate_network(int n, int ns, int np, int nf, double duration, const int32_t *down,
+                      const double *links, const double *inputs, const double *table,
+                      double *results, Rates rates) noexcept {
     if (!rates || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
     int i = 0;
     try {
-        Work work(ns + 3);
+        Work<Width> work(ns + 3);
         std::vector<History> streams(n);
         std::vector<std::vector<History *>> upstream(n);
         const size_t stride = 5 + np;
@@ -227,9 +237,9 @@ extern "C" int advance(int n, int ns, int np, int nf, double duration, const int
             // Bypassed reaches only consume interval totals.
             const bool save = j != -1 && links[stride * j + 4] == 0.;
             if (save && g[4] != 0.) return -1;
-            Link link{ns + 3,  ns,           ns + 1, ns + 2,      work,  rates,
-                      g + 5,   row + ns + 1, g,      g[0],        g[2],  g[3],
-                      row[ns], g[4] != 0.,   save,   upstream[i], table, streams[i]};
+            Link<Width> link{ns,           ns + 1, ns + 2,      work,  rates,     g + 5,
+                             row + ns + 1, g,      g[0],        g[2],  g[3],      row[ns],
+                             g[4] != 0.,   save,   upstream[i], table, streams[i]};
             if (!link.solve(duration, row, results + size_t(ns + 3) * i)) return i + 1;
             for (auto *old : upstream[i])
                 std::vector<Segment>().swap(old->pieces);
@@ -240,5 +250,15 @@ extern "C" int advance(int n, int ns, int np, int nf, double duration, const int
     } catch (...) {
         return -1;
     }
+}
+
+extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
+                       const double *links, const double *inputs, const double *table,
+                       double *results, Rates rates) noexcept {
+    // Three extra components accumulate ET, local runoff and channel export.
+    const auto solve = ns == 3   ? integrate_network<6>
+                       : ns == 5 ? integrate_network<8>
+                                 : integrate_network<0>;
+    return solve(n, ns, np, nf, duration, down, links, inputs, table, results, rates);
 }
 } // namespace hlm
