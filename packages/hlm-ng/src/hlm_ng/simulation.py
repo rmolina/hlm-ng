@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from math import fsum, isfinite
 from types import MappingProxyType
-from typing import Generic, TypeVar, get_type_hints
+from typing import Any, Generic, TypeVar
 
 from ._solver import LinkResult, solve_link
-from .model import HillslopeModel
+from .model import HillslopeModel, IntervalModel
 from .network import LinkId, Network
 from .routing import PowerLawRouting, Routing
 from .units import Area, Depth, Discharge, Duration, Volume
@@ -41,6 +41,7 @@ class StepResult(Generic[S]):
     time_s: Duration
     duration_s: Duration
     states: Mapping[LinkId, S]
+    memory: Mapping[LinkId, object]
     channel_volumes: Mapping[LinkId, Volume]
     export_m3: Volume
     evaporation_m3: Volume
@@ -62,7 +63,8 @@ class Hlm(Generic[P, S, F]):
     def __init__(
         self,
         *,
-        model: type[HillslopeModel[P, S, F]],
+        model: type[HillslopeModel[P, S, F]] | type[IntervalModel[P, S, F, Any, Any]],
+        memory: object | None = None,
         network: Network,
         parameters: P | Mapping[LinkId, P],
         states: S | Mapping[LinkId, S],
@@ -72,7 +74,20 @@ class Hlm(Generic[P, S, F]):
         self._model = model
         self._network = network
         self._channels = network.channels(routing)
-        hints = get_type_hints(model.equations)
+        hints = model.records()
+        self._memory_type = hints.get("memory")
+        if self._memory_type is None:
+            if memory is not None:
+                raise ValueError("This model has no interval memory")
+            initial_memory: dict[LinkId, object] = {}
+        else:
+            initial_memory = _by_link(
+                network,
+                self._memory_type() if memory is None else memory,
+                self._memory_type,
+                "memory",
+            )
+        self._memory: Mapping[LinkId, object] = MappingProxyType(initial_memory)
         self._forcing_type: type[F] = hints["forcings"]
         self._names = tuple(field.name for field in fields(hints["states"]))
         self._parameters = _by_link(network, parameters, hints["params"], "parameters")
@@ -105,6 +120,10 @@ class Hlm(Generic[P, S, F]):
         return self._states
 
     @property
+    def memory(self) -> Mapping[LinkId, object]:
+        return self._memory
+
+    @property
     def channel_volumes(self) -> Mapping[LinkId, Volume]:
         return self._volumes
 
@@ -127,6 +146,7 @@ class Hlm(Generic[P, S, F]):
             raise ValueError("Duration must advance time by a finite positive interval")
         network = self._network
         inputs = _by_link(network, forcings, self._forcing_type, "forcings")
+        memory: dict[LinkId, object] = {}
         pending: dict[LinkId, LinkResult[S]] = {}
         states: dict[LinkId, S] = {}
         volumes: dict[LinkId, Volume] = {}
@@ -136,12 +156,27 @@ class Hlm(Generic[P, S, F]):
             # Each trajectory has just one consumer in a single-outlet tree.
             parents = [pending.pop(parent) for parent in network.upstream[key]]
             try:
+                # Run once per forcing interval, outside RK stages and retries.
+                forcing = inputs[key]
+                if issubclass(self._model, IntervalModel):
+                    forcing, memory[key] = self._model.on_interval_start(
+                        self._states[key],
+                        self._memory[key],
+                        self._parameters[key],
+                        forcing,
+                        network.links[key].geometry,
+                        duration,
+                    )
+                    if self._memory_type is None or not isinstance(
+                        memory[key], self._memory_type
+                    ):
+                        raise TypeError("Invalid memory returned by on_interval_start")
                 result = solve_link(
                     self._model,
                     self._names,
                     self._states[key],
                     self._parameters[key],
-                    inputs[key],
+                    forcing,
                     self._channels[key],
                     self._volumes[key],
                     parents,
@@ -157,6 +192,9 @@ class Hlm(Generic[P, S, F]):
 
         step = StepResult(
             time_s=end,
+            memory=MappingProxyType(
+                {k: memory[k] for k in network.links} if memory else {}
+            ),
             duration_s=duration,
             states=MappingProxyType({key: states[key] for key in network.links}),
             channel_volumes=MappingProxyType(
@@ -165,5 +203,6 @@ class Hlm(Generic[P, S, F]):
             export_m3=pending[network.outlet].export,
             evaporation_m3=fsum(evaporation),
         )
+        self._memory = step.memory
         self._states, self._volumes, self._time = step.states, step.channel_volumes, end
         return step

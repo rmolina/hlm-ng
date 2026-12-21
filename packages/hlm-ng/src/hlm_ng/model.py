@@ -3,13 +3,15 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from math import isfinite
-from typing import Generic, TypeVar, get_type_hints
+from typing import Any, Generic, TypeVar, get_type_hints
 
-from .units import Area, DepthRate, Length, _derivatives, _field_units
+from .units import Area, DepthRate, Duration, Length, _derivatives, _field_units
 
 P = TypeVar("P")
 S = TypeVar("S")
 F = TypeVar("F")
+I = TypeVar("I")
+M = TypeVar("M")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -48,9 +50,18 @@ class HillslopeModel(ABC, Generic[P, S, F]):
     """
 
     @classmethod
+    def records(cls) -> dict[str, type[Any]]:
+        """Resolve external data types independently of internal equation inputs."""
+        hints = get_type_hints(cls.equations)
+        if issubclass(cls, IntervalModel):
+            hook = get_type_hints(cls.on_interval_start)
+            hints.update(forcings=hook["forcings"], memory=hook["memory"])
+        return hints
+
+    @classmethod
     def units(cls) -> dict[str, dict[str, str]]:
         """Read physical units by role from the concrete equation signature."""
-        hints = get_type_hints(cls.equations, include_extras=True)
+        hints = cls.records()
         groups = {
             "parameters": _field_units(hints["params"]),
             "states": _field_units(hints["states"]),
@@ -58,6 +69,8 @@ class HillslopeModel(ABC, Generic[P, S, F]):
             "geometry": _field_units(Geometry),
             "rates": _field_units(Rates, skip="derivatives"),
         }
+        if "memory" in hints:
+            groups["memory"] = _field_units(hints["memory"])
         result = {
             role: {name: unit.symbol for name, unit in group.items()}
             for role, group in groups.items()
@@ -69,3 +82,23 @@ class HillslopeModel(ABC, Generic[P, S, F]):
     @abstractmethod
     def equations(states: S, params: P, forcings: F, geometry: Geometry) -> Rates[S]:
         """Evaluate one instantaneous water balance without advancing time."""
+
+
+class IntervalModel(HillslopeModel[P, S, I], Generic[P, S, F, M, I]):
+    """Optional discrete memory, separate from continuously integrated water.
+
+    Use immutable dataclasses for memory and inputs. The memory constructor
+    supplies the default initial condition. Only external forcings reach BMI.
+    """
+
+    @staticmethod
+    @abstractmethod
+    def on_interval_start(
+        states: S,
+        memory: M,
+        params: P,
+        forcings: F,
+        geometry: Geometry,
+        duration: Duration,
+    ) -> tuple[I, M]:
+        """Return fixed equation inputs and proposed memory without side effects."""

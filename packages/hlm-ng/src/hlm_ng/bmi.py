@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from math import isclose, isfinite
 from pathlib import Path
 from sys import float_info
-from typing import Generic, Literal, TypeVar, get_type_hints
+from typing import Any, Generic, Literal, TypeVar, get_type_hints
 
 import numpy as np
 
 from ._bmi_config import Config
 from ._bmi_data import BmiData, Variable
-from .model import HillslopeModel
+from .model import HillslopeModel, IntervalModel
 from .network import LinkId
 from .routing import PowerLawRouting
 from .simulation import Hlm
@@ -35,7 +35,7 @@ class Input:
 class BmiHlm(BmiData, Generic[P, S, F]):
     """Bind a model class and its forcing names. NextGen constructs with no arguments."""
 
-    model: type[HillslopeModel[P, S, F]]
+    model: type[HillslopeModel[P, S, F]] | type[IntervalModel[P, S, F, Any, Any]]
     inputs: Mapping[str, Input] = {}
 
     def __init__(self) -> None:
@@ -66,7 +66,8 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._area = cfg.divide_area_m2
         self._dt = float(cfg.timestep_s)
         self._steps = 0
-        records = get_type_hints(self.model.equations)
+        records = self.model.records()
+        self._memory = records.get("memory")
         self._parameters: type[P] = records["params"]
         self._states: type[S] = records["states"]
         self._forcings: type[F] = records["forcings"]
@@ -75,7 +76,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         units = self.model.units()
         routing = PowerLawRouting(**cfg.routing)
         params = self._parameters(**cfg.parameters)
-        states, volumes = cfg.initial(self._network, self._states)
+        states, volumes, memory = cfg.initial(self._network, self._states, self._memory)
         variables: dict[str, Variable] = {}
 
         def register(name: str, unit: str, grid: int, values: list[float]) -> None:
@@ -108,6 +109,11 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             register(
                 key, unit, 1, [getattr(states[k], key) for k in self._network.links]
             )
+        self._memory_keys = tuple(units.get("memory", {}))
+        for key, unit in units.get("memory", {}).items():
+            register(
+                key, unit, 1, [getattr(memory[k], key) for k in self._network.links]
+            )
         register(CHANNEL, "m3", 1, [volumes[k] for k in self._network.links])
         self._runoff = np.zeros(1)
         output = self._runoff.view()
@@ -122,6 +128,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             routing=routing,
             states=states,
             channel_volumes=volumes,
+            memory=memory or None,
         )
         self._variables = variables
 
@@ -150,6 +157,12 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             k: float(self.get_value_ptr(CHANNEL)[i])
             for i, k in enumerate(self._network.links)
         }
+        memory = {}
+        if self._memory is not None:
+            memory = {
+                k: self._memory(**record(self._memory_keys, i))
+                for i, k in enumerate(self._network.links)
+            }
         return Hlm(
             model=self.model,
             network=self._network,
@@ -157,6 +170,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             states=states,
             routing=routing,
             channel_volumes=volumes,
+            memory=memory or None,
         )
 
     def _inputs(self) -> dict[LinkId, F]:
@@ -187,14 +201,17 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._simulation = sim
         self._steps += 1
         self._runoff[0] = step.runoff_depth(area_m2=self._area)
-        for key in (*self._state_keys, CHANNEL):
+        for key in (*self._state_keys, *self._memory_keys, CHANNEL):
             values = self.get_value_ptr(key)
             values.flags.writeable = True
             for i, k in enumerate(self._network.links):
                 values[i] = (
                     step.channel_volumes[k]
                     if key == CHANNEL
-                    else getattr(step.states[k], key)
+                    else getattr(
+                        step.memory[k] if key in self._memory_keys else step.states[k],
+                        key,
+                    )
                 )
             values.flags.writeable = False
 

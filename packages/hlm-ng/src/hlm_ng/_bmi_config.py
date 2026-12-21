@@ -59,6 +59,7 @@ class Config:
     forcing_grids: dict[str, str] = field(default_factory=dict)
     parameters: dict[str, float] = field(default_factory=dict)
     routing: dict[str, float] = field(default_factory=dict)
+    initial_memory: dict[str, float] = field(default_factory=dict)
     initial_states: dict[str, float] | list[dict[str, Any]] = field(
         default_factory=dict
     )
@@ -66,7 +67,13 @@ class Config:
     @classmethod
     def read(cls, path: Path) -> "Config":
         data = _object(json.loads(path.read_text()))
-        for name in ("network", "parameters", "routing", "initial_states"):
+        for name in (
+            "network",
+            "parameters",
+            "routing",
+            "initial_states",
+            "initial_memory",
+        ):
             source = data.get(name)
             if isinstance(source, str):
                 data[name] = json.loads((path.parent / source).read_text())
@@ -95,23 +102,44 @@ class Config:
         return network, coords
 
     def initial(
-        self, network: Network, record: type[S]
-    ) -> tuple[dict[LinkId, S], dict[LinkId, float]]:
+        self, network: Network, record: type[S], memory_type: type[Any] | None
+    ) -> tuple[dict[LinkId, S], dict[LinkId, float], dict[LinkId, object]]:
         """Expand shared land states or align a complete set of restart rows by ID."""
 
         def state(values: object) -> S:
             return record(**{k: _number(v, k) for k, v in _object(values).items()})
 
+        memory: dict[LinkId, object] = {}
+        if memory_type is None and self.initial_memory:
+            raise ValueError("This model has no interval memory")
+        if isinstance(self.initial_states, list) and self.initial_memory:
+            raise ValueError("Supply memory in each restart row")
         if not isinstance(self.initial_states, list):
+            if memory_type is not None:
+                memory = dict.fromkeys(
+                    network.links,
+                    memory_type(
+                        **{
+                            k: _number(v, k)
+                            for k, v in _object(self.initial_memory).items()
+                        }
+                    ),
+                )
             return (
                 dict.fromkeys(network.links, state(self.initial_states)),
                 dict.fromkeys(network.links, 0.0),
+                memory,
             )
         states, volumes = {}, {}
         for row in self.initial_states:
             keys = _object(row).keys()
-            if not {"id", "states"} <= keys <= {"id", "states", "channel_m3"}:
-                raise ValueError("Expected initial id, states and optional channel_m3")
+            required = {"id", "states"}
+            if memory_type is not None:
+                required.add("memory")
+            if not required <= keys <= required | {"channel_m3"}:
+                raise ValueError(
+                    "Expected initial id, states, model memory if applicable and optional channel_m3"
+                )
             key = row["id"]
             if (
                 isinstance(key, bool)
@@ -120,7 +148,11 @@ class Config:
             ):
                 raise ValueError(f"Invalid or duplicate initial ID {key!r}")
             states[key] = state(row["states"])
+            if memory_type is not None:
+                memory[key] = memory_type(
+                    **{k: _number(v, k) for k, v in _object(row["memory"]).items()}
+                )
             volumes[key] = _number(row.get("channel_m3", 0.0), "channel_m3")
         if states.keys() != network.links.keys():
             raise ValueError("Initial states must have exactly the network link IDs")
-        return states, volumes
+        return states, volumes, memory
