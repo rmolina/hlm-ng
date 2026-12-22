@@ -16,6 +16,12 @@ with an existing NGIAB image. That image lacks Numba, so `run.sh`
 uses the slower SciPy reference solver with the same hillslope equations.
 Already have a results directory? [Open the hydrographs or explore the map](#read-the-results).
 
+Both realizations enable [NextGen's water balance check](../../README.md#enable-nextgens-cumulative-check)
+on the HLM module. Each hour NextGen checks cumulative water conservation
+in each divide before t-route and stops if the absolute error exceeds
+1e-6 mm. HLM also tracks each interval separately. Both models report
+zero leakage. Model 400 includes snow in storage.
+
 ## Run from the archived inputs
 
 The [bundled archives](data/README.md) supply both cases in about 1.5 MB.

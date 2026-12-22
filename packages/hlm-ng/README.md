@@ -19,6 +19,11 @@ by field name and returns the outlet volume for each interval in m³.
 See the [independent divides example](https://github.com/rmolina/hlm-ng/blob/main/examples/parallel.py)
 for running separate networks concurrently.
 
+Models with tagged water inputs can check conservation every interval.
+Inspect `Hlm.water_balance` or `BmiHlm.water_balance` for the largest
+residual and its interval. The [water accounting guide](https://github.com/rmolina/hlm-ng#check-water-conservation)
+also explains how to enable NextGen's cumulative check through BMI.
+
 The default solver combines C++ RK45 integration with Numba-compiled
 Python equations. Set `HLM_NG_SOLVER=scipy` for the reference solver.
 Building from source requires a C++17 compiler and CMake.

@@ -46,6 +46,10 @@ class ClearCreekTests(unittest.TestCase):
                     f"{adapter.__module__}.{adapter.__name__}",
                 )
                 self.assertEqual(
+                    modules[-1]["params"]["mass_balance"],
+                    dict(check=True, frequency=1, tolerance=1e-6, fatal=True),
+                )
+                self.assertEqual(
                     {p.name for p in (data / "input").glob("*.nc4")},
                     {
                         f"AORC-OWP_{(expected + timedelta(hours=i)):%Y%m%d%H}.nc4"
@@ -73,6 +77,8 @@ class ClearCreekTests(unittest.TestCase):
                 for divide in sorted(set(divides)):
                     bmi = adapter()
                     bmi.initialize(str(data / "hlm" / f"{divide}.json"))
+                    self.assertGreater(bmi.get_value_ptr("ngen::mass_stored")[0], 0)
+                    self.assertEqual(bmi.get_value_ptr("ngen::mass_leaked")[0], 0)
                     np.testing.assert_array_equal(bmi.link_ids, ids[divides == divide])
                     if model == "model400":
                         channel_count += int(np.count_nonzero(bmi.get_value_ptr(CHANNEL)))

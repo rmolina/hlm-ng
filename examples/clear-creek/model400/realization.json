@@ -53,6 +53,12 @@
                 "name": "bmi_python",
                 "python_type": "hlm_models.model400.BmiHlm400",
                 "model_type_name": "BmiHlm400",
+                "mass_balance": {
+                  "check": true,
+                  "frequency": 1,
+                  "tolerance": 1e-6,
+                  "fatal": true
+                },
                 "init_config": "./data/hlm/{{id}}.json",
                 "main_output_variable": "land_surface_water__runoff_depth",
                 "fixed_time_step": true,

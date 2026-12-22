@@ -112,8 +112,9 @@ You can repeat the checks at any time without an output directory.
 docker run --rm --network none --pull never "$image" --check
 ```
 
-For each model, the check compiles its Python equations and advances
-one divide through BMI with zero inputs. The PET test repeats the same
+For each model, the check compiles its Python equations, advances
+one divide through BMI with zero inputs, checks conservation and reads
+the four NextGen mass variables. The PET test repeats the same
 wind inputs and checks the resulting rates.
 The checks exercise a wet and a dry July hour and two March hours of
 precipitation and air temperature. Look for two `NOAA check passed` messages.

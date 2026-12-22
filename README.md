@@ -79,6 +79,7 @@ step = sim.advance(
 )
 print(step.export_m3, step.mean_discharge_m3_s)
 print(step.runoff_depth(area_m2=200_000))
+print(sim.water_balance)
 ```
 
 Supply one record per domain or a mapping keyed by every link ID for
@@ -96,6 +97,37 @@ To start a new run from a previous result, pass `states=step.states`
 and `channel_volumes=step.channel_volumes` to the constructor with the
 same link IDs. Elapsed time starts at zero for the new run. The caller
 must resume the forcing series at the corresponding instant.
+
+### Check water conservation
+
+`Hlm` checks the water balance of one network at each forcing interval,
+including every interval inside `advance_many`. Water can move between
+hillslopes and channels without crossing the network boundary. Only the
+outlet export enters the balance as discharge. The interval residual is
+
+```text
+external inputs − withdrawals − actual ET − outlet export − leakage − change in storage
+```
+
+The solver accounts for volumes in m³. It reports equivalent depths in mm
+over the total modeled hillslope area. The hydrofabric divide area is used
+separately to convert the outlet export to the runoff depth sent to NextGen.
+
+Set `water_balance` and `balance_tolerance_mm` in the `Hlm` constructor or
+the divide's BMI JSON file. The default absolute tolerance is 1e-6 mm.
+
+| Mode | Behavior |
+| --- | --- |
+| `"summary"` | Continue and count intervals above tolerance. Default for Models 252 and 400. |
+| `"strict"` | Raise `WaterBalanceError` and reject the failed advance. A failed `advance_many` leaves the entire batch uncommitted. |
+| `"off"` | Skip the balance checks. The snapshot is `None` and the NextGen mass variables are unavailable. |
+
+`sim.water_balance` and `bmi.water_balance` provide immutable snapshots.
+Use `residual_mm` for the last interval, `worst_residual_mm` and
+`worst_interval` for the largest absolute error with its sign and one-based
+interval number, and `violations` for the count above tolerance. Check
+`cumulative_residual_mm` separately. Errors in successive intervals can
+cancel. A restart begins a new balance with the supplied storage.
 
 ### Standalone forcing series
 
@@ -202,6 +234,39 @@ name, use numeric or Boolean inputs, and return
 supplies named views of the validated parameters, forcings and geometry.
 No C++ model registration is needed.
 
+### Declare water exchanges in a new model
+
+Tag prescribed external rates in the **forcing** record. Supply each as a
+nonnegative magnitude in m/s. The tags describe the exchanges for the
+independent balance check. The model equations still implement them.
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+from hlm_ng import Water
+from hlm_ng.units import DepthRate
+
+@dataclass(frozen=True)
+class Forcings:
+    precipitation: Annotated[DepthRate, Water.IN]
+    withdrawal: Annotated[DepthRate, Water.OUT]
+    potential_et: DepthRate
+```
+
+Leave PET untagged. Its realized loss comes from `Rates.actual_et`.
+Use `Water.OUT` only for a prescribed withdrawal that actually leaves the
+network. For a loss computed by the equations, such as drainage to an
+unmodeled aquifer, subtract it from the relevant store and return its
+rate through `Rates.leakage`. Count each loss once. The solver integrates
+leakage independently and reports `step.leakage_m3`. Both supplied models
+use the default zero leakage. Transfers to another modeled store stay
+inside the network.
+
+Checking defaults to `"summary"` when a forcing is tagged. Models without
+tags default to `"off"` and must declare their exchanges before enabling
+checks. For interval models, the check reads the original forcings before
+the hook prepares the equation inputs.
+
 ## Drive a divide through BMI
 
 Save the following as `divide.json`. The network lists the outlet first.
@@ -256,6 +321,40 @@ the first update. The driver replaces the forcing values as time advances.
 `update_until` holds them constant through whole timesteps and leaves the
 last interval's runoff in the output buffer. Time starts at zero seconds.
 Match `timestep_s` (default 3600) to the realization.
+
+### Enable NextGen's cumulative check
+
+When local accounting is active, NextGen can query four read-only scalars
+directly through BMI. All four use grid 0 and mm over the modeled area.
+
+| BMI name | Quantity |
+| --- | --- |
+| `ngen::mass_in` | Initial storage plus cumulative external inputs |
+| `ngen::mass_out` | Cumulative outlet export, actual ET and prescribed withdrawals |
+| `ngen::mass_stored` | Current hillslope water, including snow, plus channel water. The frost index is excluded. |
+| `ngen::mass_leaked` | Cumulative physical leakage reported by the model |
+
+NextGen checks `mass_in − mass_out − mass_stored − mass_leaked` for
+each HLM instance. The check ends at the local outlet, before t-route.
+Add the following object inside the HLM module's `params` in the
+realization. Leave `output_variables` and the runoff coupling unchanged.
+
+```json
+{
+  "mass_balance": {
+    "check": true,
+    "frequency": 1,
+    "tolerance": 1e-6,
+    "fatal": true
+  }
+}
+```
+
+Both Clear Creek examples use this setting. NextGen stops if the cumulative
+error exceeds the tolerance after an update. Set `fatal` to `false` to warn
+and continue, or use `frequency: -1` to check only at the end. Remove this
+block if local accounting is disabled. The local interval checks run
+independently of NextGen's check frequency.
 
 ### Configure the network and initial conditions
 

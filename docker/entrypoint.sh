@@ -69,6 +69,11 @@ bmi.initialize(str(config))
 for name in bmi.get_input_var_names():
     bmi.get_value_ptr(name).fill(0.0)
 bmi.update()
+balance = bmi.water_balance
+if balance is None or balance.intervals != 1 or balance.violations:
+    raise RuntimeError(f"Unexpected interval water balance for {case}: {balance}")
+for name in ("in", "out", "stored", "leaked"):
+    bmi.get_value_ptr("ngen::mass_" + name)
 bmi.finalize()
 PY
                 "${noaa_python[@]}" /example/forcing.py "/cases/$model/data" --check
