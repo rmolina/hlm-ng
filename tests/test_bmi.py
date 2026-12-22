@@ -134,11 +134,27 @@ class BmiTests(unittest.TestCase):
         )
         pond = b.get_value_ptr("pond")
         output = b.get_value_ptr(RUNOFF)
+        mass = {
+            name: b.get_value_ptr("ngen::mass_" + name)
+            for name in ("in", "out", "stored", "leaked")
+        }
+        for name, values in mass.items():
+            key = "ngen::mass_" + name
+            self.assertEqual(b.get_var_units(key), "mm")
+            self.assertEqual(b.get_var_grid(key), 0)
+            self.assertFalse(values.flags.writeable)
+            with self.assertRaises(ValueError):
+                b.set_value(key, np.ones(1))
+        # Initial channel water is already available. Diagnostics use the
+        # 250000 m² of land, while the coupling depth uses the 260000 m² divide.
+        self.assertAlmostEqual(mass["in"][0], (1500 + 400 + 0.4) / 250)
+        self.assertEqual(mass["in"][0], mass["stored"][0])
         np.testing.assert_array_equal(pond, [0, 0.002])
         b.set_value("v_h", np.array([0.04]))
         b.get_value_ptr("v_0")[0] = 0.4
         b.set_value_at_indices("pond", np.array([1]), np.array([0.003]))
         b.set_value(PET, np.array([1e-8]))
+        losses = 0.0
         for rain in (1e-6, 0.0):
             b.set_value(RAIN, np.array([0.0, rain]))
             b.update()
@@ -150,6 +166,17 @@ class BmiTests(unittest.TestCase):
                 },
             )
             self.assertEqual(output[0], step.export_m3 / 260000)
+            losses += step.export_m3 + step.evaporation_m3
+            self.assertAlmostEqual(mass["in"][0], (1500 + 600 + 0.4 + 720) / 250)
+            self.assertAlmostEqual(mass["out"][0], losses / 250)
+            self.assertAlmostEqual(mass["stored"][0], sim.storage_m3 / 250)
+            self.assertEqual(mass["leaked"][0], 0.0)
+            for name, values in mass.items():
+                self.assertIs(values, b.get_value_ptr("ngen::mass_" + name))
+            report = b.water_balance
+            assert report is not None
+            self.assertEqual(report.violations, 0)
+            self.assertAlmostEqual(report.cumulative_residual_mm, 0)
             self.assertEqual(b.get_current_time(), step.time_s)
             self.assertIs(output, b.get_value_ptr(RUNOFF))
             self.assertIs(pond, b.get_value_ptr("pond"))
@@ -160,6 +187,25 @@ class BmiTests(unittest.TestCase):
         for key in ("v_h", "v_0", "pond", RUNOFF):
             with self.assertRaises(ValueError):
                 b.set_value(key, np.zeros_like(b.get_value_ptr(key)))
+
+    def test_balance_configuration(self) -> None:
+        self.config["water_balance"] = "off"
+        self.initialize()
+        b = self.bmi
+        b.set_value(RAIN, np.array([1e-6, 0]))
+        b.set_value(PET, np.zeros(1))
+        b.update()
+        self.assertIsNone(b.water_balance)
+        with self.assertRaises(KeyError):
+            b.get_value_ptr("ngen::mass_in")
+        b.finalize()
+        for mode, tolerance in (("bad", 1e-6), ("strict", -1), ("summary", True)):
+            self.config.update(water_balance=mode, balance_tolerance_mm=tolerance)
+            with self.assertRaises(ValueError):
+                self.initialize()
+        self.config.update(water_balance="strict", balance_tolerance_mm=1e-6)
+        self.initialize()
+        self.assertEqual(b.get_value_ptr("ngen::mass_in")[0], 0.0)
 
     def test_array_access(self) -> None:
         self.initialize()
@@ -237,7 +283,8 @@ class BmiTests(unittest.TestCase):
 
     def test_retry_preserves_distributed_pet_and_scalar_rain(self) -> None:
         self.config["forcing_grids"] = {
-            "precipitation": "divide", "potential_et": "hillslope"
+            "precipitation": "divide",
+            "potential_et": "hillslope",
         }
         self.initialize()
         b = self.bmi
@@ -310,6 +357,11 @@ class BmiTests(unittest.TestCase):
         b.update()
         np.testing.assert_allclose(index, [5 / 24, 5 / 24])
         np.testing.assert_allclose(b.get_value_ptr("snow"), [0.012, 0])
+        # The 12 mm snowfall covers one fifth of the network. Frost index
+        # is diagnostic memory, and contributes no water.
+        self.assertAlmostEqual(b.get_value_ptr("ngen::mass_in")[0], 2.4)
+        self.assertAlmostEqual(b.get_value_ptr("ngen::mass_stored")[0], 2.4)
+        self.assertEqual(b.get_value_ptr("ngen::mass_leaked")[0], 0)
         self.assertEqual(b.get_value_ptr(RUNOFF)[0], 0)
         self.assertFalse(index.flags.writeable)
         self.config["initial_states"] = [

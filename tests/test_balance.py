@@ -1,8 +1,11 @@
 """Check the same external water exchanges with both numerical backends."""
 
+import json
 import os
+import tempfile
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, NamedTuple
 from unittest.mock import patch
 
@@ -18,6 +21,7 @@ from hlm_ng import (
     _compiled,
 )
 from hlm_ng.balance import BalanceMode
+from hlm_ng.bmi import BmiHlm, RUNOFF
 from hlm_ng.network import Link, Network
 from hlm_ng.units import Depth, DepthRate
 
@@ -67,7 +71,56 @@ def make(mode: BalanceMode) -> Hlm[Params, Store, Forcings]:
     )
 
 
+class BmiBucket(BmiHlm[Params, Store, Forcings]):
+    model = Bucket
+
+
 class BalanceTests(unittest.TestCase):
+    def test_bmi_leakage_and_retry_after_strict_failure(self) -> None:
+        config = dict(
+            divide_id="cat-1",
+            divide_area_m2=500.0,
+            network=dict(
+                links=[
+                    dict(
+                        id=1, downstream=None, bypass=True, area_m2=500.0, length_m=50.0
+                    )
+                ]
+            ),
+            initial_states=dict(water=0.1),
+            water_balance="strict",
+            timestep_s=1000.0,
+        )
+        for solver in ("numba", "scipy"):
+            with self.subTest(solver=solver), patch.dict(
+                os.environ, HLM_NG_SOLVER=solver
+            ), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "divide.json"
+                path.write_text(json.dumps(config))
+                bmi = BmiBucket()
+                bmi.initialize(str(path))
+                self.addCleanup(bmi.finalize)
+                for key in ("rain", "pumping", "error"):
+                    bmi.set_value(key, np.zeros(1))
+                bmi.update()
+                leaked = bmi.get_value_ptr("ngen::mass_leaked")
+                self.assertAlmostEqual(leaked[0], 0.01)
+                self.assertAlmostEqual(bmi.get_value_ptr("ngen::mass_out")[0], 0.03)
+                before = bmi.water_balance
+                store = bmi.get_value_ptr("water").copy()
+                bmi.set_value("error", np.array([1e-8]))
+                with self.assertRaisesRegex(WaterBalanceError, "interval 2"):
+                    bmi.update()
+                self.assertEqual(bmi.water_balance, before)
+                self.assertEqual(bmi.get_current_time(), 1000)
+                np.testing.assert_array_equal(bmi.get_value_ptr("water"), store)
+                self.assertAlmostEqual(leaked[0], 0.01)
+                bmi.set_value("error", np.zeros(1))
+                bmi.update()
+                self.assertAlmostEqual(leaked[0], 0.02)
+                self.assertAlmostEqual(bmi.get_value_ptr(RUNOFF)[0], 2e-5)
+                self.assertAlmostEqual(bmi.get_value_ptr("water")[0], 0.1 - 8e-5)
+
     def test_actual_losses_and_storage(self) -> None:
         for solver in ("numba", "scipy"):
             with self.subTest(solver=solver), patch.dict(

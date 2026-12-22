@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from ._bmi_config import Config
 from ._bmi_data import BmiData, Variable
 from ._compiled import Native
+from .balance import WaterBalance, _Budget
 from .model import _Formulation
 from .network import LinkId
 from .routing import PowerLawRouting
@@ -24,6 +25,7 @@ F = TypeVar("F")
 
 RUNOFF = "land_surface_water__runoff_depth"
 CHANNEL = "channel_volume"
+_MASS = ("ngen::mass_in", "ngen::mass_out", "ngen::mass_stored", "ngen::mass_leaked")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +47,24 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._array_inputs: dict[str, NDArray[np.float64]] = {}
         self._array_outputs: tuple[NDArray[np.float64], ...] = ()
         self._simulation: Hlm[P, S, F] | Native | None = None
+        self._budget: _Budget | None = None
+
+    @property
+    def water_balance(self) -> WaterBalance | None:
+        """Snapshot of the local checks, independent of NextGen's check frequency."""
+        self._active()
+        return self._budget.snapshot() if self._budget is not None else None
+
+    def _publish(self, budget: _Budget | None) -> None:
+        self._budget = budget
+        if budget is not None:
+            # Drivers can retain pointers across updates. Change only the values.
+            self._mass[:] = (
+                budget.incoming,
+                budget.outgoing,
+                budget.stored,
+                budget.leaked,
+            )
 
     @property
     def link_ids(self) -> tuple[LinkId, ...]:
@@ -69,6 +89,8 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._divide_id = cfg.divide_id
         self._area = cfg.divide_area_m2
         self._dt = float(cfg.timestep_s)
+        self._balance_mode = cfg.water_balance
+        self._tolerance = cfg.balance_tolerance_mm
         self._steps = 0
         records = self.model.records()
         self._memory = records.get("memory")
@@ -125,7 +147,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         if RUNOFF in variables:
             raise ValueError(f"Reserved name: {RUNOFF}")
         variables[RUNOFF] = Variable(output, "m", 0)
-        self._simulation = Hlm(
+        sim = Hlm(
             model=self.model,
             network=self._network,
             parameters=params,
@@ -133,11 +155,26 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             states=states,
             channel_volumes=volumes,
             memory=memory or None,
+            water_balance=self._balance_mode,
+            balance_tolerance_mm=self._tolerance,
         )
+        # NextGen queries these reserved names directly, outside the ordinary
+        # coupling outputs. They describe the modeled network area in mm.
+        if sim._budget is not None:
+            self._mass = np.zeros(len(_MASS))
+            for i, name in enumerate(_MASS):
+                if name in variables:
+                    raise ValueError(f"Reserved name: {name}")
+                value = self._mass[i : i + 1]
+                value.flags.writeable = False
+                variables[name] = Variable(value, "mm", 0)
+        self._publish(sim._budget)
+        self._simulation = sim
         self._variables = variables
 
     def finalize(self) -> None:
         self._simulation = None
+        self._budget = None
         self._variables.clear()
         self._array_inputs = {}
         self._array_outputs = ()
@@ -177,6 +214,8 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             routing=routing,
             channel_volumes=volumes,
             memory=memory or None,
+            water_balance=self._balance_mode,
+            balance_tolerance_mm=self._tolerance,
         )
 
     def _inputs(self) -> dict[LinkId, F]:
@@ -197,8 +236,11 @@ class BmiHlm(BmiData, Generic[P, S, F]):
 
     def update(self) -> None:
         sim = self._active()
+        budget = self._budget
         if not self._steps:
             sim = self._initial_simulation()
+            # BMI writes before the first update can change the initial storage.
+            budget = sim._budget
             native = sim._native
             if native is not None and native.validate_arrays is not None:
                 # BMI exposes arrays already. Retain just the packed solver for
@@ -212,19 +254,28 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                 )
                 sim = native
         if isinstance(sim, Native):
+            pending = _Budget.from_buffer_copy(budget) if budget is not None else None
             try:
                 volume = sim.update_arrays(
-                    self._array_inputs, self._array_outputs, self.get_current_time(), self._dt
+                    self._array_inputs,
+                    self._array_outputs,
+                    self.get_current_time(),
+                    self._dt,
+                    pending,
                 )
             except ValueError as exc:
                 # Name the BMI field that the forcing provider must populate.
                 for key, values in self._array_inputs.items():
                     if not np.isfinite(values).all():
-                        raise ValueError(f"Missing or nonfinite input: {self._names[key]}") from exc
+                        raise ValueError(
+                            f"Missing or nonfinite input: {self._names[key]}"
+                        ) from exc
                 raise
             self._runoff[0] = volume / self._area
+            self._publish(pending)
         else:
             self._update_records(sim)
+            self._publish(sim._budget)
         if not self._steps:
             for key in (*self._land_keys, *self._routing_keys):
                 self.get_value_ptr(key).flags.writeable = False

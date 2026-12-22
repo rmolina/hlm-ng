@@ -6,6 +6,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, TypeVar
 
+from .balance import BalanceMode
 from .model import Geometry
 from .network import Link, LinkId, Network
 
@@ -61,6 +62,8 @@ class Config:
     divide_area_m2: float
     network: dict[str, Any]
     timestep_s: float = 3600.0
+    water_balance: BalanceMode | None = None
+    balance_tolerance_mm: float = 1e-6
     forcing_grids: dict[str, str] = field(default_factory=dict)
     parameters: dict[str, float] = field(default_factory=dict)
     routing: dict[str, float] = field(default_factory=dict)
