@@ -1,10 +1,12 @@
 """Use the BMI as a driver would, with input order opposite to routing order."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 from bmipy import Bmi
@@ -309,6 +311,49 @@ class BmiTests(unittest.TestCase):
         b.update_until(7200)
         np.testing.assert_array_equal(b.get_value_ptr("pond"), expected)
 
+    def test_runoff_conversion_changes_only_the_depth_sent_to_nextgen(self) -> None:
+        # With zero PET the first hour's mass_out is entirely outlet runoff.
+        # Its diagnostic depth always includes both hillslopes (250,000 m²).
+        for adapter in (BmiHlm252, BmiHlm400):
+            if adapter is BmiHlm400:
+                self.setup_model400()
+                self.config["initial_states"] = dict(aquifer=0.1)
+            else:
+                self.config["initial_states"] = dict(subsurface=0.1)
+            for solver in ("numba", "scipy"):
+                with self.subTest(adapter=adapter, solver=solver), patch.dict(
+                    os.environ, HLM_NG_SOLVER=solver
+                ):
+                    b = adapter()
+                    for rule in (None, "preserve_volume", "preserve_depth"):
+                        config = dict(self.config, water_balance="strict")
+                        if rule is not None:
+                            config["runoff_conversion"] = rule
+                        self.path.write_text(json.dumps(config))
+                        b.initialize(str(self.path))
+                        b.set_value(RAIN, np.zeros(2))
+                        b.set_value(PET, np.zeros(1))
+                        if adapter is BmiHlm400:
+                            b.set_value("temperature", np.full(2, 5.0))
+                        depth = b.get_value_ptr(RUNOFF)
+                        b.update()
+                        self.assertGreater(depth[0], 0)
+                        export = b.get_value_ptr("ngen::mass_out")[0] * 250000 / 1000
+                        area = 250000 if rule == "preserve_depth" else 260000
+                        self.assertAlmostEqual(depth[0] * area, export)
+                        if rule is None:
+                            default = depth[0]
+                            balance = b.water_balance
+                            channels = b.get_value_ptr("channel_volume").copy()
+                        else:
+                            self.assertEqual(b.water_balance, balance)
+                            np.testing.assert_array_equal(
+                                b.get_value_ptr("channel_volume"), channels
+                            )
+                            if rule == "preserve_volume":
+                                self.assertEqual(depth[0], default)
+                        b.finalize()
+
     def test_invalid_configuration(self) -> None:
         original = self.config.copy()
         row = dict(id=7, states={})
@@ -318,6 +363,9 @@ class BmiTests(unittest.TestCase):
             dict(initial_states={"pond": -1}),
             dict(timestep_s=0),
             dict(divide_area_m2=0),
+            dict(runoff_conversion="unknown"),
+            dict(runoff_conversion=None),
+            dict(runoff_conversion=True),
             dict(network={"links": [dict(self.links[0], downstream=999)]}),
             dict(network={"links": [self.links[0], dict(self.links[1], x=None)]}),
             dict(forcing_grids=dict(unknown="divide")),

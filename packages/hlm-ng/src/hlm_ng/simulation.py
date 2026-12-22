@@ -60,7 +60,7 @@ class StepResult(Generic[S]):
         return self.export_m3 / self.duration_s
 
     def runoff_depth(self, *, area_m2: Area) -> Depth:
-        """Express the outlet volume over the receiving divide's area."""
+        """Express the outlet volume as a depth over the supplied area."""
         if not isfinite(area_m2) or area_m2 <= 0:
             raise ValueError("Expected a finite, positive receiving area")
         return self.export_m3 / area_m2

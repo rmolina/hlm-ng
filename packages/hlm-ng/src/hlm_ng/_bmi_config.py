@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from .balance import BalanceMode
 from .model import Geometry
@@ -62,6 +62,7 @@ class Config:
     divide_area_m2: float
     network: dict[str, Any]
     timestep_s: float = 3600.0
+    runoff_conversion: Literal["preserve_volume", "preserve_depth"] = "preserve_volume"
     water_balance: BalanceMode | None = None
     balance_tolerance_mm: float = 1e-6
     forcing_grids: dict[str, str] = field(default_factory=dict)
@@ -88,6 +89,8 @@ class Config:
         cfg = cls(**data)
         if not isinstance(cfg.divide_id, str) or not cfg.divide_id.strip():
             raise ValueError("Expected a nonempty divide_id")
+        if cfg.runoff_conversion not in ("preserve_volume", "preserve_depth"):
+            raise ValueError("runoff_conversion must be preserve_volume or preserve_depth")
         for key in ("divide_area_m2", "timestep_s"):
             if _number(getattr(cfg, key), key) <= 0:
                 raise ValueError(f"{key} must be positive")

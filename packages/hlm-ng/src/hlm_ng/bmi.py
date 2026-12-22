@@ -87,7 +87,14 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._network, self._coords = cfg.domain()
         self._count = len(self._network.links)
         self._divide_id = cfg.divide_id
-        self._area = cfg.divide_area_m2
+        # NextGen always multiplies the reported depth by the fabric area.
+        # Choose the denominator once. The local solver and water balance
+        # always use the original network, including hillslopes on bypasses.
+        self._runoff_area_m2 = (
+            cfg.divide_area_m2
+            if cfg.runoff_conversion == "preserve_volume"
+            else self._network.area_m2
+        )
         self._dt = float(cfg.timestep_s)
         self._balance_mode = cfg.water_balance
         self._tolerance = cfg.balance_tolerance_mm
@@ -271,7 +278,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                             f"Missing or nonfinite input: {self._names[key]}"
                         ) from exc
                 raise
-            self._runoff[0] = volume / self._area
+            self._runoff[0] = volume / self._runoff_area_m2
             self._publish(pending)
         else:
             self._update_records(sim)
@@ -284,7 +291,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
 
     def _update_records(self, sim: Hlm[P, S, F]) -> None:
         step = sim.advance(forcings=self._inputs(), duration=self._dt)
-        self._runoff[0] = step.runoff_depth(area_m2=self._area)
+        self._runoff[0] = step.runoff_depth(area_m2=self._runoff_area_m2)
         for key in (*self._state_keys, *self._memory_keys, CHANNEL):
             values = self.get_value_ptr(key)
             values.flags.writeable = True
