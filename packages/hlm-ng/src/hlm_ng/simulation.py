@@ -13,6 +13,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ._series import columns
+from .balance import BalanceMode, WaterBalance, _Budget, _exchanges, _start
 from ._solver import LinkResult, solve_link
 from .model import IntervalModel, _Formulation
 from .network import LinkId, Network
@@ -78,6 +79,8 @@ class Hlm(Generic[P, S, F]):
         states: S | Mapping[LinkId, S],
         routing: Routing = PowerLawRouting(),
         channel_volumes: Mapping[LinkId, Volume] | None = None,
+        water_balance: BalanceMode | None = None,
+        balance_tolerance_mm: float = 1e-6,
     ) -> None:
         self._model = model
         self._network = network
@@ -118,6 +121,14 @@ class Hlm(Generic[P, S, F]):
         self._states: Mapping[LinkId, S] = MappingProxyType(initial)
         self._volumes: Mapping[LinkId, Volume] = MappingProxyType(volumes)
         self._time = 0.0
+        self._tags = _exchanges(hints["forcings"]) if water_balance != "off" else ()
+        self._budget = _start(
+            water_balance,
+            balance_tolerance_mm,
+            bool(self._tags),
+            network.area_m2,
+            self.storage_m3,
+        )
         self._native = None
         backend = os.environ.get("HLM_NG_SOLVER", "auto")
         if backend not in {"auto", "scipy", "numba"}:
@@ -139,7 +150,12 @@ class Hlm(Generic[P, S, F]):
             assert isinstance(routing, PowerLawRouting)
             try:
                 self._native = Native(
-                    model, network, self._parameters, routing, strict=backend == "numba"
+                    model,
+                    network,
+                    self._parameters,
+                    routing,
+                    exchanges=dict(self._tags),
+                    strict=backend == "numba",
                 )
                 return
             except (CompilationError, ImportError, OSError) as exc:
@@ -177,6 +193,39 @@ class Hlm(Generic[P, S, F]):
         return self._volumes
 
     @property
+    def water_balance(self) -> WaterBalance | None:
+        """Cumulative accounting and interval checks since initialization."""
+        return self._budget.snapshot() if self._budget is not None else None
+
+    def _account(self, inputs: Mapping[LinkId, F], step: StepResult[S]) -> None:
+        if self._budget is None:
+            return
+        # Read original external forcings, even when a hook transforms the
+        # data for the equations. Internal transfers cancel within the network.
+        incoming: list[float] = []
+        outgoing: list[float] = []
+        stored = []
+        for key, link in self._network.links.items():
+            area = link.geometry.area_m2
+            for name, sign in self._tags:
+                rate = getattr(inputs[key], name)
+                if not isfinite(rate) or rate < 0:
+                    raise ValueError("Expected finite nonnegative water exchanges")
+                (incoming if sign > 0 else outgoing).append(
+                    area * step.duration_s * rate
+                )
+            depth = fsum(getattr(step.states[key], n) for n in self._names)
+            stored.append(area * depth + step.channel_volumes[key])
+        trial = _Budget.from_buffer_copy(self._budget)
+        trial.record(
+            fsum(incoming),
+            fsum(outgoing) + step.evaporation_m3 + step.export_m3,
+            fsum(stored),
+            step.leakage_m3,
+        )
+        self._budget = trial
+
+    @property
     def storage_m3(self) -> Volume:
         """Water in hillslope stores and channels across the domain."""
         return fsum(
@@ -205,9 +254,15 @@ class Hlm(Generic[P, S, F]):
                 if not isfinite(end + duration) or end + duration <= end:
                     raise ValueError("Expected a finite positive time increment")
                 end += duration
-            final: StepResult[S] = self._native.series(
-                self, data, duration, end, exports
+            budget = (
+                _Budget.from_buffer_copy(self._budget)
+                if self._budget is not None
+                else None
             )
+            final: StepResult[S] = self._native.series(
+                self, data, duration, end, exports, budget
+            )
+            self._budget = budget
             self._states, self._volumes, self._time = (
                 final.states,
                 final.channel_volumes,
@@ -230,6 +285,7 @@ class Hlm(Generic[P, S, F]):
                 exports[t] = trial.advance(forcings=inputs, duration=duration).export_m3
             self._states, self._volumes = trial.states, trial.channel_volumes
             self._memory, self._time = trial.memory, trial.time_s
+            self._budget = trial._budget
         return exports
 
     def advance(
@@ -243,6 +299,7 @@ class Hlm(Generic[P, S, F]):
         inputs = _by_link(network, forcings, self._forcing_type, "forcings")
         if self._native is not None:
             step: StepResult[S] = self._native.step(self, inputs, duration)
+            self._account(inputs, step)
             self._memory = step.memory
             self._states, self._volumes, self._time = (
                 step.states,
@@ -310,6 +367,7 @@ class Hlm(Generic[P, S, F]):
             evaporation_m3=fsum(evaporation),
             leakage_m3=fsum(leakage),
         )
+        self._account(inputs, step)
         self._memory = step.memory
         self._states, self._volumes, self._time = step.states, step.channel_volumes, end
         return step

@@ -1,12 +1,12 @@
 """Model 252 hillslope equations with the Clear Creek land parameters."""
 
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
 
-from hlm_ng import Geometry, HillslopeModel, Rates
+from hlm_ng import Geometry, HillslopeModel, Rates, Water
 from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import Depth, DepthRate, Dimensionless, Frequency, Velocity
 
@@ -47,7 +47,7 @@ class States(NamedTuple):
 class Forcings:
     """Precipitation and potential evapotranspiration rates (m/s)."""
 
-    precipitation: DepthRate
+    precipitation: Annotated[DepthRate, Water.IN]
     potential_et: DepthRate
 
     def __post_init__(self) -> None:

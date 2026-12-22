@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import exp
 from typing import Annotated, NamedTuple
 
-from hlm_ng import Geometry, IntervalModel, Rates
+from hlm_ng import Geometry, IntervalModel, Rates, Water
 from hlm_ng.bmi import BmiHlm, Input
 from hlm_ng.units import (
     Depth,
@@ -77,7 +77,7 @@ class States(NamedTuple):
 class Forcings:
     """Water rates in m/s and air temperature in degrees Celsius."""
 
-    precipitation: DepthRate
+    precipitation: Annotated[DepthRate, Water.IN]
     potential_et: DepthRate
     temperature: Temperature
 

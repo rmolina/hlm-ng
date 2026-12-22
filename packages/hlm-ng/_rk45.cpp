@@ -217,6 +217,51 @@ template <int Width> struct Link {
     }
 };
 
+// Mirrors balance._Budget. The caller passes a private copy for each
+// transaction, so failed blocks cannot commit even the earlier intervals.
+struct Budget {
+    double scale, tolerance, incoming, outgoing, stored, leaked, residual, worst;
+    size_t count, peak, failed;
+    int strict;
+
+    bool record(int n, int ns, int nf, double dt, const double *weights, const double *links,
+                size_t stride, const double *inputs, const double *results, double exported) {
+        double in = 0., out = exported, storage = 0., leakage = 0.;
+        for (int i = 0; i < n; ++i) {
+            const double area = links[stride * i];
+            const double *f = inputs + size_t(ns + 1 + nf) * i + ns + 1;
+            const double *row = results + size_t(ns + 4) * i;
+            for (int j = 0; j < nf; ++j) {
+                if (weights[j] == 0.) continue;
+                if (f[j] < 0.) throw std::invalid_argument("negative exchange");
+                if (weights[j] > 0.) in += area * dt * f[j];
+                else out += area * dt * f[j];
+            }
+            double depth = 0.;
+            for (int j = 0; j < ns; ++j) depth += row[j];
+            storage += area * depth + row[ns];
+            // Internal exports feed downstream links. Only the outlet leaves.
+            out += row[ns + 2];
+            leakage += row[ns + 3];
+        }
+        residual = (in - out - leakage) * scale - (storage * scale - stored);
+        incoming += in * scale;
+        outgoing += out * scale;
+        leaked += leakage * scale;
+        stored = storage * scale;
+        ++count;
+        if (count == 1 || abs(residual) > abs(worst)) {
+            worst = residual;
+            peak = count;
+        }
+        if (!std::isfinite(residual) || !std::isfinite(incoming) ||
+            !std::isfinite(outgoing) || !std::isfinite(leaked)) return false;
+        if (abs(residual) <= tolerance) return true;
+        ++failed;
+        return !strict;
+    }
+};
+
 // The caller validates shapes. Each row contains:
 // links: area, length, routing factor and power, bypass flag, parameters
 // inputs: initial stores, channel volume, forcings
@@ -225,8 +270,8 @@ template <int Width>
 int integrate_network(int n, int ns, int np, int nf, double duration, const int32_t *down,
                       const double *links, double *inputs, const double *table, double *results,
                       Rates rates, size_t steps, const double *series, double *exports,
-                      size_t *completed) noexcept {
-    if (!rates || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
+                      size_t *completed, Budget *budget, const double *weights) noexcept {
+    if (!rates || (budget && !weights) || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
     int i = 0;
     try {
         Work<Width> work(ns + 4);
@@ -269,10 +314,15 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
                 for (auto *old : upstream[i])
                     std::vector<Segment>().swap(old->pieces);
             }
+            if (budget && !budget->record(n, ns, nf, duration, weights, links, stride,
+                                          inputs, results, streams.back().exported))
+                return n + 1;
             if (exports) exports[t] = streams.back().exported;
             if (completed) *completed = t + 1;
         }
         return 0;
+    } catch (const std::invalid_argument &) {
+        return n + 2;
     } catch (const std::domain_error &) {
         return -2 - i;
     } catch (...) {
@@ -280,22 +330,22 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
     }
 }
 
-extern "C" int advance_many_v2(int n, int ns, int np, int nf, double duration, const int32_t *down,
+extern "C" int advance_many_v3(int n, int ns, int np, int nf, double duration, const int32_t *down,
                             const double *links, double *inputs, const double *table,
                             double *results, Rates rates, size_t steps, const double *series,
-                            double *exports, size_t *completed) noexcept {
+                            double *exports, size_t *completed, Budget *budget, const double *weights) noexcept {
     // Four extra components accumulate ET, leakage, local runoff and export.
     const auto solve = ns == 3   ? integrate_network<7>
                        : ns == 5 ? integrate_network<9>
                                  : integrate_network<0>;
     return solve(n, ns, np, nf, duration, down, links, inputs, table, results, rates, steps, series,
-                 exports, completed);
+                 exports, completed, budget, weights);
 }
 
-extern "C" int advance_v2(int n, int ns, int np, int nf, double duration, const int32_t *down,
+extern "C" int advance_v3(int n, int ns, int np, int nf, double duration, const int32_t *down,
                        const double *links, double *inputs, const double *table, double *results,
-                       Rates rates) noexcept {
-    return advance_many_v2(n, ns, np, nf, duration, down, links, inputs, table, results, rates, 1,
-                        nullptr, nullptr, nullptr);
+                       Rates rates, Budget *budget, const double *weights) noexcept {
+    return advance_many_v3(n, ns, np, nf, duration, down, links, inputs, table, results, rates, 1,
+                        nullptr, nullptr, nullptr, budget, weights);
 }
 } // namespace hlm

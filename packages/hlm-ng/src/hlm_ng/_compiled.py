@@ -18,6 +18,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.integrate import RK45
 
+from .balance import _Budget
 from .model import Geometry
 from .network import LinkId, Network
 from .routing import PowerLawRouting
@@ -144,7 +145,7 @@ def _kernel(many: bool = False) -> Any:
     if spec is None or spec.origin is None:
         raise ImportError("Install the hlm-ng wheel to use the compiled solver")
     library = ct.CDLL(spec.origin)
-    advance = library.advance_many_v2 if many else library.advance_v2
+    advance = library.advance_many_v3 if many else library.advance_v3
     integers = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags="C_CONTIGUOUS")
     array = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags="C_CONTIGUOUS")
     advance.argtypes = [ct.c_int] * 4 + [
@@ -163,6 +164,7 @@ def _kernel(many: bool = False) -> Any:
             np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags="C_CONTIGUOUS"),
             ct.POINTER(ct.c_size_t),
         ]
+    advance.argtypes += [ct.POINTER(_Budget), ct.c_void_p]
     advance.restype = ct.c_int
     return advance
 
@@ -200,6 +202,7 @@ class Native:
         parameters: Mapping[LinkId, Any],
         routing: PowerLawRouting,
         *,
+        exchanges: dict[str, int],
         strict: bool,
     ) -> None:
         self.run = _kernel()
@@ -225,6 +228,10 @@ class Native:
             if "validate_arrays" in vars(record) and "memory" not in records
             else None
         )
+        # Native arrays are only enabled for models without an interval hook.
+        # Record-based calls account for the original external fields in Hlm.
+
+        self.weights = np.array([exchanges.get(k, 0) for k in inputs], dtype=np.float64)
         self.model = model
         self.network = network
         self.parameters = parameters
@@ -308,6 +315,7 @@ class Native:
         dt: float,
         end: float,
         exports: NDArray[np.float64],
+        budget: _Budget | None,
     ) -> StepResult[Any]:
         """Run one independent network, reconstructing records only at the end."""
         assert self.validate_arrays is not None
@@ -343,11 +351,13 @@ class Native:
                 batch,
                 target,
                 ct.byref(completed),
+                budget,
+                self.weights.ctypes.data,
             )
-            self.check(error, sim.time_s + (start + completed.value) * dt)
+            self.check(error, sim.time_s + (start + completed.value) * dt, budget)
         return self.result(end, dt, {})
 
-    def integrate(self, start: float, dt: float) -> None:
+    def integrate(self, start: float, dt: float, budget: _Budget | None = None) -> None:
         error = self.run(
             self.n,
             self.ns,
@@ -360,10 +370,16 @@ class Native:
             _TABLE,
             self.rows,
             self.callback.address,
+            budget,
+            self.weights.ctypes.data,
         )
-        self.check(error, start)
+        self.check(error, start, budget)
 
-    def check(self, error: int, start: float) -> None:
+    def check(self, error: int, start: float, budget: _Budget | None) -> None:
+        if error == self.n + 1 and budget is not None:
+            raise budget.error()
+        if error == self.n + 2:
+            raise ValueError("Expected nonnegative water exchanges")
         order = self.network.order
         if error <= -2:
             raise RuntimeError(
@@ -384,6 +400,7 @@ class Native:
         outputs: tuple[NDArray[np.float64], ...],
         start: float,
         dt: float,
+        budget: _Budget | None = None,
     ) -> float:
         """Keep state in solver order and publish it through stable BMI pointers."""
         assert self.validate_arrays is not None
@@ -393,7 +410,7 @@ class Native:
             self.inputs[:, i] = (
                 values[0] if values.size == 1 else values[self.permutation]
             )
-        self.integrate(start, dt)
+        self.integrate(start, dt, budget)
         # Publish only a successful step. The old state remains in inputs if
         # integration fails, so the caller can correct the forcing and retry.
         self.inputs[:, : self.ns + 1] = self.rows[:, : self.ns + 1]
