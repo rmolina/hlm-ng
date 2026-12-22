@@ -59,7 +59,7 @@ struct History {
 
 template <int Width> struct Link {
     using Vec = typename Work<Width>::Vec;
-    const int ET, RUNOFF, Q;
+    const int ET, LEAK, RUNOFF, Q;
     int size() const { return Width ? Width : Q + 1; }
     Work<Width> &work;
     Rates rates;
@@ -84,14 +84,16 @@ template <int Width> struct Link {
         }
     }
 
-    // Root-mean-square error for the same variables as the Python integrator.
+    // Keep the original error budget when an optional leakage rate is
+    // identically zero. Dividing by the wider vector length would loosen
+    // every tolerance and change step selection even for unchanged models.
     double norm(const Vec &x, const Vec &scale) const {
         double sum = 0;
         for (int i = 0; i < size(); ++i) {
             double r = x[i] / scale[i];
             sum += r * r;
         }
-        return std::sqrt(sum / size());
+        return std::sqrt(sum / (size() - 1));
     }
 
     double first_step(double dt, const Vec &y, const Vec &f, const Vec &atol) const {
@@ -204,19 +206,21 @@ template <int Width> struct Link {
         if (!std::isfinite(remaining) || !std::isfinite(history.exported) || remaining < -1.e-8 ||
             history.exported < 0)
             return false;
-        // Returned row: depths, channel volume, exported volume, ET volume.
+        // Returned row: depths, channel, export, ET and leakage volumes.
         std::copy_n(y.begin(), ET, result);
-        result[ET] = max(0., remaining);
-        result[RUNOFF] = history.exported;
-        result[Q] = y[ET] * area;
-        return true;
+        double *volumes = result + ET;
+        volumes[0] = max(0., remaining);
+        volumes[1] = history.exported;
+        volumes[2] = y[ET] * area;
+        volumes[3] = y[LEAK] * area;
+        return std::isfinite(volumes[2]) && std::isfinite(volumes[3]);
     }
 };
 
 // The caller validates shapes. Each row contains:
 // links: area, length, routing factor and power, bypass flag, parameters
 // inputs: initial stores, channel volume, forcings
-// results: final stores, channel volume, exported volume, ET volume
+// results: final stores, channel, export, ET and leakage volumes
 template <int Width>
 int integrate_network(int n, int ns, int np, int nf, double duration, const int32_t *down,
                       const double *links, double *inputs, const double *table, double *results,
@@ -225,7 +229,7 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
     if (!rates || n < 1 || ns < 1 || np < 0 || nf < 0) return -1;
     int i = 0;
     try {
-        Work<Width> work(ns + 3);
+        Work<Width> work(ns + 4);
         std::vector<History> streams(n);
         std::vector<std::vector<History *>> upstream(n);
         const size_t stride = 5 + np;
@@ -242,9 +246,9 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
                 const int j = down[i];
                 const auto *g = links + stride * i;
                 auto *row = inputs + size_t(ns + 1 + nf) * i;
-                auto *out = results + size_t(ns + 3) * i;
+                auto *out = results + size_t(ns + 4) * i;
                 if (series) {
-                    // Carry only the water stores and channel volume. ET,
+                    // Carry only the water stores and channel volume. ET, leakage,
                     // local runoff and export start at zero each interval.
                     if (t) std::copy_n(out, ns + 1, row);
                     std::copy_n(series + (t * n + i) * nf, nf, row + ns + 1);
@@ -253,13 +257,13 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
                 // Bypassed reaches only consume interval totals.
                 const bool save = j != -1 && links[stride * j + 4] == 0.;
                 if (save && g[4] != 0.) return -1;
-                Link<Width> link{ns,           ns + 1, ns + 2,      work,  rates,     g + 5,
+                Link<Width> link{ns, ns + 1, ns + 2, ns + 3,      work,  rates,     g + 5,
                                  row + ns + 1, g,      g[0],        g[2],  g[3],      row[ns],
                                  g[4] != 0.,   save,   upstream[i], table, streams[i]};
                 if (!link.solve(duration, row, out)) return i + 1;
                 // Intermediate rows in a block never return to NumPy.
                 if (series) {
-                    for (int v = 0; v < ns + 3; ++v)
+                    for (int v = 0; v < ns + 4; ++v)
                         if (!std::isfinite(out[v]) || out[v] < 0.) return i + 1;
                 }
                 for (auto *old : upstream[i])
@@ -276,22 +280,22 @@ int integrate_network(int n, int ns, int np, int nf, double duration, const int3
     }
 }
 
-extern "C" int advance_many(int n, int ns, int np, int nf, double duration, const int32_t *down,
+extern "C" int advance_many_v2(int n, int ns, int np, int nf, double duration, const int32_t *down,
                             const double *links, double *inputs, const double *table,
                             double *results, Rates rates, size_t steps, const double *series,
                             double *exports, size_t *completed) noexcept {
-    // Three extra components accumulate ET, local runoff and channel export.
-    const auto solve = ns == 3   ? integrate_network<6>
-                       : ns == 5 ? integrate_network<8>
+    // Four extra components accumulate ET, leakage, local runoff and export.
+    const auto solve = ns == 3   ? integrate_network<7>
+                       : ns == 5 ? integrate_network<9>
                                  : integrate_network<0>;
     return solve(n, ns, np, nf, duration, down, links, inputs, table, results, rates, steps, series,
                  exports, completed);
 }
 
-extern "C" int advance(int n, int ns, int np, int nf, double duration, const int32_t *down,
+extern "C" int advance_v2(int n, int ns, int np, int nf, double duration, const int32_t *down,
                        const double *links, double *inputs, const double *table, double *results,
                        Rates rates) noexcept {
-    return advance_many(n, ns, np, nf, duration, down, links, inputs, table, results, rates, 1,
+    return advance_many_v2(n, ns, np, nf, duration, down, links, inputs, table, results, rates, 1,
                         nullptr, nullptr, nullptr);
 }
 } // namespace hlm

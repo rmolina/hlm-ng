@@ -24,8 +24,13 @@ class LinkResult(Generic[S]):
     volume: Volume
     export: Volume
     evaporation: Volume
+    leakage: Volume
     # Cumulative exported water since the start of this interval.
     trajectory: Callable[[Duration], Volume] | None
+
+
+class _NeedsLeakage(Exception):
+    """Repeat this link with an additional quadrature for an active sink."""
 
 
 def solve_link(
@@ -51,6 +56,7 @@ def solve_link(
     # Integrate ET depth, local runoff volume and channel export alongside
     # the land stores. This requires no model-specific precipitation field.
     initial = [float(getattr(states, name)) for name in names] + [0.0, 0.0, 0.0]
+    track_leakage = False
     upstream = [p.trajectory for p in parents if p.trajectory is not None]
 
     def rhs(t: float, y: NDArray[np.float64]) -> list[float]:
@@ -58,9 +64,10 @@ def solve_link(
         if (
             not isfinite(land.runoff)
             or not isfinite(land.actual_et)
-            or min(land.runoff, land.actual_et) < 0
+            or not isfinite(land.leakage)
+            or min(land.runoff, land.actual_et, land.leakage) < 0
         ):
-            raise ValueError("Expected finite, nonnegative runoff and actual ET")
+            raise ValueError("Expected finite, nonnegative runoff, actual ET and leakage")
         q = 0.0
         if isinstance(channel, Channel):
             inflow = fsum(history(t) for history in upstream)
@@ -68,6 +75,10 @@ def solve_link(
         derivatives = [float(getattr(land.derivatives, name)) for name in names]
         if not all(map(isfinite, derivatives)):
             raise ValueError("Nonfinite storage derivative")
+        if track_leakage:
+            derivatives.append(land.leakage)
+        elif land.leakage:
+            raise _NeedsLeakage
         return [*derivatives, land.actual_et, land.runoff * area, q]
 
     # A long adaptive step can overshoot a nearly dry store even when its
@@ -81,16 +92,24 @@ def solve_link(
         (duration / 64, 1e-14),
         (duration / 64, 1e-16),
     ):
-        result = solve_ivp(
-            rhs,
-            (0.0, duration),
-            initial,
-            method="RK45",
-            dense_output=isinstance(channel, Channel),
-            rtol=1e-8,
-            atol=[depth_atol] * (len(names) + 1) + [1e-9, 1e-9],
-            max_step=max_step,
-        )
+        # SciPy normalizes error by vector length. Keep the original system
+        # for zero leakage, even if a rate only becomes active mid-interval.
+        while True:
+            try:
+                result = solve_ivp(
+                    rhs,
+                    (0.0, duration),
+                    initial,
+                    method="RK45",
+                    dense_output=isinstance(channel, Channel),
+                    rtol=1e-8,
+                    atol=[depth_atol] * (len(initial) - 2) + [1e-9, 1e-9],
+                    max_step=max_step,
+                )
+                break
+            except _NeedsLeakage:
+                initial.append(0.0)
+                track_leakage = True
         if not result.success:
             raise RuntimeError(result.message)
         end = result.y[:, -1].copy()
@@ -109,13 +128,14 @@ def solve_link(
         depths[i] = max(0.0, depths[i] - deficit)
 
     et = float(end[-3]) * area
+    leakage = float(end[-4]) * area if track_leakage else 0.0
     local = float(end[-2])
     incoming = fsum(p.export for p in parents)
     if isinstance(channel, Bypass):
         export = channel.export_volume(
             runoff_depth=local / area, upstream_volume=incoming
         )
-        return LinkResult(unpack(end), 0.0, export, et, None)
+        return LinkResult(unpack(end), 0.0, export, et, leakage, None)
 
     export = float(end[-1])
     remaining = volume + incoming + local - export
@@ -127,4 +147,4 @@ def solve_link(
     def trajectory(t: Duration) -> Volume:
         return float(dense(t)[-1])
 
-    return LinkResult(unpack(end), max(remaining, 0.0), export, et, trajectory)
+    return LinkResult(unpack(end), max(remaining, 0.0), export, et, leakage, trajectory)

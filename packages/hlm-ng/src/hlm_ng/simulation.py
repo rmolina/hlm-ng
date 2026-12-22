@@ -52,6 +52,7 @@ class StepResult(Generic[S]):
     channel_volumes: Mapping[LinkId, Volume]
     export_m3: Volume
     evaporation_m3: Volume
+    leakage_m3: Volume = 0.0
 
     @property
     def mean_discharge_m3_s(self) -> Discharge:
@@ -254,6 +255,7 @@ class Hlm(Generic[P, S, F]):
         states: dict[LinkId, S] = {}
         volumes: dict[LinkId, Volume] = {}
         evaporation: list[Volume] = []
+        leakage: list[Volume] = []
 
         for key in network.order:
             # Each trajectory has just one consumer in a single-outlet tree.
@@ -292,6 +294,7 @@ class Hlm(Generic[P, S, F]):
             states[key] = result.states
             volumes[key] = result.volume
             evaporation.append(result.evaporation)
+            leakage.append(result.leakage)
 
         step = StepResult(
             time_s=end,
@@ -305,6 +308,7 @@ class Hlm(Generic[P, S, F]):
             ),
             export_m3=pending[network.outlet].export,
             evaporation_m3=fsum(evaporation),
+            leakage_m3=fsum(leakage),
         )
         self._memory = step.memory
         self._states, self._volumes, self._time = step.states, step.channel_volumes, end

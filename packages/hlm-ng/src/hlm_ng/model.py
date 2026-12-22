@@ -33,13 +33,15 @@ class Rates(NamedTuple, Generic[S]):
     """Instantaneous rates in m/s, all relative to the local hillslope area.
 
     The derivatives use the same fields as the water stores. Runoff is
-    lateral input to the channel before routing. Both fluxes are positive
-    out of the hillslope.
+    lateral input to the channel before routing. Leakage is a known loss from
+    the modeled domain, such as drainage into an unmodeled aquifer.
+    All fluxes are positive out of the hillslope.
     """
 
     derivatives: S
     runoff: DepthRate
     actual_et: DepthRate
+    leakage: DepthRate = 0.0
 
 
 class _Formulation(ABC, Generic[P, S, F, E]):

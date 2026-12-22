@@ -96,6 +96,13 @@ def compile_rates(model: Any) -> Any:
     forcings = _reader(nb, hints["forcings"])
     equations = nb.njit(model.equations)
 
+    # Numba 0.65 omits trailing NamedTuple defaults from its compiled
+    # representation. Specialize on the returned tuple before indexing it.
+    def leakage(result: Any) -> Any:
+        return result[3] if len(result) == 4 else 0.0
+
+    read_leakage = nb.njit(leakage)
+
     def rates(y: Any, p: Any, f: Any, g: Any, out: Any) -> int:
         try:
             result = equations(
@@ -111,8 +118,13 @@ def compile_rates(model: Any) -> Any:
                 if not math.isfinite(out[i]):
                     return 0
             out[size] = result.actual_et
-            out[size + 1] = result.runoff
-            return int(0 <= out[size] < math.inf and 0 <= out[size + 1] < math.inf)
+            out[size + 1] = read_leakage(result)
+            out[size + 2] = result.runoff
+            return int(
+                0 <= out[size] < math.inf
+                and 0 <= out[size + 1] < math.inf
+                and 0 <= out[size + 2] < math.inf
+            )
         except Exception:
             # No exception may cross the native boundary.
             return 0
@@ -132,7 +144,7 @@ def _kernel(many: bool = False) -> Any:
     if spec is None or spec.origin is None:
         raise ImportError("Install the hlm-ng wheel to use the compiled solver")
     library = ct.CDLL(spec.origin)
-    advance = library.advance_many if many else library.advance
+    advance = library.advance_many_v2 if many else library.advance_v2
     integers = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags="C_CONTIGUOUS")
     array = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags="C_CONTIGUOUS")
     advance.argtypes = [ct.c_int] * 4 + [
@@ -235,7 +247,7 @@ class Native:
         self.down = np.empty(self.n, dtype=np.int32)
         self.links = np.empty((self.n, 5 + len(columns)))
         self.inputs = np.empty((self.n, self.ns + 1 + len(inputs)))
-        self.rows = np.empty((self.n, self.ns + 3))
+        self.rows = np.empty((self.n, self.ns + 4))
         for i, k in enumerate(order):
             link = network.links[k]
             geometry = link.geometry
@@ -391,7 +403,7 @@ class Native:
                 dest[self.permutation] = self.rows[:, i]
             finally:
                 dest.flags.writeable = False
-        return float(self.rows[-1, -2])
+        return float(self.rows[-1, -3])
 
     def result(
         self, end: float, dt: float, memory: Mapping[LinkId, object]
@@ -409,6 +421,7 @@ class Native:
             states=MappingProxyType({k: states[k] for k in links}),
             channel_volumes=MappingProxyType({k: volumes[k] for k in links}),
             memory=MappingProxyType({k: memory[k] for k in links} if memory else {}),
-            export_m3=float(self.rows[-1, -2]),
-            evaporation_m3=fsum(self.rows[:, -1]),
+            export_m3=float(self.rows[-1, -3]),
+            evaporation_m3=fsum(self.rows[:, -2]),
+            leakage_m3=fsum(self.rows[:, -1]),
         )

@@ -85,7 +85,7 @@ class ModelTests(unittest.TestCase):
                 "derivatives": {"water": "m s-1"},
                 "forcings": {"rain": "m s-1"},
                 "geometry": {"area_m2": "m2", "length_m": "m"},
-                "rates": {"runoff": "m s-1", "actual_et": "m s-1"},
+                "rates": {"runoff": "m s-1", "actual_et": "m s-1", "leakage": "m s-1"},
             },
         )
 

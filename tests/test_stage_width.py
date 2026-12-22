@@ -45,3 +45,33 @@ class StageTests(unittest.TestCase):
             self.assertAlmostEqual(
                 step.export_m3, 0.1 * area * (exp(1 - hour) - exp(-hour)), places=6
             )
+
+
+class Leaky(Reservoir):
+    @staticmethod
+    def equations(
+        states: Store, params: Parameters, forcings: Forcings, geometry: Geometry
+    ) -> Rates[Store]:
+        lost = params.k_3 * states.water
+        return Rates(Store(forcings.precipitation - lost), 0.0, 0.0, leakage=lost)
+
+
+class LeakageTests(unittest.TestCase):
+    def test_leakage_turns_on_after_initially_dry_store_wets(self) -> None:
+        area = 1000.0
+        link = Link(id=1, downstream=None, bypass=True,
+                    geometry=Geometry(area_m2=area, length_m=10.0))
+        for backend in ("numba", "scipy"):
+            with self.subTest(backend=backend), patch.dict(os.environ, HLM_NG_SOLVER=backend):
+                sim = Hlm(
+                    model=Leaky, network=Network([link]),
+                    parameters=Parameters(k_3=1 / 3600), states=Store(0.0),
+                )
+                step = sim.advance(
+                    forcings=Forcings(precipitation=0.001 / 3600, potential_et=0.0),
+                    duration=3600,
+                )
+                self.assertAlmostEqual(step.leakage_m3, exp(-1), places=8)
+                self.assertEqual(step.export_m3, 0.0)
+                self.assertEqual(step.evaporation_m3, 0.0)
+                self.assertAlmostEqual(sim.storage_m3 + step.leakage_m3, 1.0, places=12)
