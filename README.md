@@ -67,9 +67,10 @@ from hlm_ng.network import Link, Network
 
 geometry = Geometry(area_m2=200_000, length_m=320)
 link = Link(id=1, downstream=None, geometry=geometry, bypass=True)
+network = Network([link])
 sim = Hlm(
     model=Model252,
-    network=Network([link]),
+    network=network,
     parameters=Parameters(),
     states=States(),
 )
@@ -87,10 +88,10 @@ parameters, initial states and forcings. Each call holds the supplied
 rates constant for `duration` seconds. The default routing law is
 `PowerLawRouting()`. A bypassed link still generates local runoff.
 
-The outlet discharge is an interval mean. To supply a depth to NextGen,
-pass the hydrofabric divide area to `runoff_depth`, even if the assigned
-hillslopes have a different total area. Multiplying by that same area
-recovers the exported volume.
+The outlet discharge is an interval mean. To match the default BMI output,
+pass the hydrofabric divide area to `runoff_depth`. For the mean depth
+over the modeled hillslopes, pass `network.area_m2` instead. See
+[Choose the runoff conversion](#choose-the-runoff-conversion).
 
 The simulation retains the last successful interval if any link fails.
 To start a new run from a previous result, pass `states=step.states`
@@ -110,8 +111,8 @@ external inputs − withdrawals − actual ET − outlet export − leakage − 
 ```
 
 The solver accounts for volumes in m³. It reports equivalent depths in mm
-over the total modeled hillslope area. The hydrofabric divide area is used
-separately to convert the outlet export to the runoff depth sent to NextGen.
+over the total modeled hillslope area. The choice of runoff conversion
+affects only the depth sent to NextGen.
 
 Set `water_balance` and `balance_tolerance_mm` in the `Hlm` constructor or
 the divide's BMI JSON file. The default absolute tolerance is 1e-6 mm.
@@ -271,12 +272,13 @@ the hook prepares the equation inputs.
 
 Save the following as `divide.json`. The network lists the outlet first.
 The two hillslopes cover 250,000 m² and the hydrofabric divide covers
-260,000 m². The adapter uses the latter to report runoff depth.
+260,000 m². By default, the adapter uses the divide area to report runoff depth.
 
 ```json
 {
   "divide_id": "cat-1",
   "divide_area_m2": 260000,
+  "runoff_conversion": "preserve_volume",
   "timestep_s": 3600,
   "network": {
     "links": [
@@ -321,6 +323,24 @@ the first update. The driver replaces the forcing values as time advances.
 `update_until` holds them constant through whole timesteps and leaves the
 last interval's runoff in the output buffer. Time starts at zero seconds.
 Match `timestep_s` (default 3600) to the realization.
+
+### Choose the runoff conversion
+
+Set `runoff_conversion` in each divide's BMI JSON file. Always supply the
+actual hydrofabric area in `divide_area_m2`. NextGen multiplies the reported
+depth by that area to recover the volume sent to routing.
+
+| Setting | Area used to compute depth | Volume supplied to NextGen for a 250 m³ export in the example above |
+| --- | --- | ---: |
+| `"preserve_volume"` (default when omitted) | Hydrofabric divide, 260,000 m² | 250 m³ |
+| `"preserve_depth"` | All assigned hillslopes, 250,000 m² | 260 m³ |
+
+Choose `"preserve_depth"` when the mean depth over the modeled hillslopes
+represents the entire divide. This scales the exported volume by the ratio
+of divide area to modeled area. Include the difference in a water budget
+that spans the handoff to t-route. Both settings use the same hillslope
+states, channel storage, bypass paths and local water balance. They agree
+when the two areas match.
 
 ### Enable NextGen's cumulative check
 

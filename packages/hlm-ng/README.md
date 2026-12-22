@@ -6,7 +6,10 @@ through the Basic Model Interface (BMI).
 Implement the water balance of one hillslope with `HillslopeModel`.
 Supply a single-outlet network to `Hlm` for channel routing and time
 integration. Use `BmiHlm` to let a driver advance that network and
-retrieve discharge or runoff depth at the outlet.
+retrieve runoff depth at the outlet. The default BMI conversion preserves
+the exported volume in NextGen. Set `"runoff_conversion": "preserve_depth"`
+in the divide JSON to transfer the mean depth over the modeled hillslopes.
+See [Choose the runoff conversion](https://github.com/rmolina/hlm-ng#choose-the-runoff-conversion).
 
 The companion **hlm-models** package provides Models 252 and 400.
 The [project guide](https://github.com/rmolina/hlm-ng#run-a-simulation)

@@ -49,8 +49,11 @@ and validates both representations before export.
   this `Network` in Python.
 - `nextgen/<divide_id>.json` is a [BMI configuration](../README.md#drive-a-divide-through-bmi).
   The local network stops at each divide boundary. The bypass flags reserve
-  channels for t-route. Each configuration uses the hydrofabric area for
-  runoff depth. Use `.local[divide_id]` to get this `Network` in Python.
+  channels for t-route. The default conversion preserves the exported
+  volume. To transfer mean depth over the modeled hillslopes, set
+  [`runoff_conversion`](../README.md#choose-the-runoff-conversion) to
+  `"preserve_depth"` in the exported JSON. Use `.local[divide_id]` to get
+  this `Network` in Python.
   Configure parameters, initial conditions and the clock as
   needed. Weather data and the NextGen realization are supplied separately.
 
