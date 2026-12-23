@@ -163,3 +163,38 @@ The `troute/` NetCDF file contains 168 hours of discharge for all 34
 reaches. The `ngen/` directory contains divide and nexus CSV files.
 This version of NextGen also updates the land models at the end time,
 so the divide files and `rain.npy` contain 169 updates.
+
+## Experimental state feedback
+
+Run either command from the repository root with Docker on Linux x86-64.
+The [launcher](feedback.sh) uses the existing `rdmolina/hlm-ng:cb06904`
+image for NextGen, PET and the warmed Clear Creek cases. It mounts the
+current Python sources read-only and uses SciPy. The published image alone
+predates state feedback.
+
+```sh
+examples/clear-creek/feedback.sh model252
+examples/clear-creek/feedback.sh model400
+```
+
+NextGen runs a separate [analysis module](feedback.py) before HLM. It reads
+the previous forecast of topsoil storage (Model 252) or snow water equivalent
+(Model 400). After one hour it moves every other hillslope halfway toward
+a synthetic 45 mm observation. After two hours the target is 5 mm. At all
+other times it sends zero increments. For example, the first hillslope in
+`cat-1091172` shows the following changes in Model 252.
+
+```text
+cat-1091172 topsoil[0] at hour 1: forecast 28.060 mm, increment +8.470 mm
+cat-1091172 topsoil[0] at hour 2: forecast 36.324 mm, increment -15.662 mm
+cat-1091172 topsoil[0] at hour 3: forecast 20.551 mm, increment +0.000 mm
+```
+
+The first correction gives 36.530 mm. HLM integrates for another hour
+before the analysis module sees 36.324 mm. Both the HLM interval check and
+NextGen's cumulative check run every hour in all 34 divides.
+
+This short demonstration uses zero precipitation and, for Model 400, a
+constant air temperature of 3 °C. It skips t-route and discards the case
+when the container exits. See the [standalone example](../assimilation.py)
+to inspect the separate totals for water added and removed.

@@ -482,7 +482,8 @@ hook. If the step fails, the pending correction remains available for retry.
 NextGen supplies inputs every step, so the provider must send neutral values
 between observations. Storage must stay finite and nonnegative, with zero
 channel volume on bypassed links. Omit `assimilation` to keep the original
-BMI inputs and outputs.
+BMI inputs and outputs. See [Clear Creek state feedback](examples/clear-creek/README.md#experimental-state-feedback)
+for a running NextGen example.
 
 ### Bind another formulation
 
