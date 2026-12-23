@@ -19,20 +19,24 @@ Building `hlm-ng` from source requires a C++17 compiler.
    and third-party notices before making the repository public. The GitHub
    and Zenodo source archives include the examples. The wheels and Python
    source distributions contain only their respective packages and metadata.
-2. Create the GitHub environment `pypi`. On PyPI, configure a
+2. Create the GitHub environments `pypi` and `pypi-models`. On PyPI, configure a
    [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
    for each new project, `hlm-ng` and `hlm-models`. For existing projects,
-   configure the publisher in the project settings. Use these same values
-   for both projects.
+   configure the publisher in the project settings. PyPI distinguishes
+   pending publishers using the environment when the repository and
+   workflow are shared.
 
    | Field | Value |
    | --- | --- |
    | Owner | `rmolina` |
    | Repository | `hlm-ng` |
    | Workflow filename | `release.yml` |
-   | Environment | `pypi` |
+   | Environment for `hlm-ng` | `pypi` |
+   | Environment for `hlm-models` | `pypi-models` |
 
-   The publishing job uses a short-lived identity from GitHub Actions.
+   Each publishing job uses a short-lived identity from GitHub Actions
+   and downloads only its own wheel and source archive. The framework
+   publishes first because the models depend on it.
    Leave PyPI passwords and API tokens out of GitHub.
 3. After the repository is public, [enable it on Zenodo](https://help.zenodo.org/docs/vcs/enable-repository/)
    before publishing the first GitHub release. Zenodo reads
