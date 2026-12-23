@@ -4,27 +4,25 @@ Choose a week at the terminal. Both cases
 include local AORC data, 34 hydrofabric divides and 1,653 hillslope–link
 pairs. The host needs Docker and Bash on Linux x86-64.
 
-If you have the image locally, set `image` to its tag and skip to
-[Choose an example](#choose-an-example). Running and viewing the
-examples requires no source checkout. If someone sent you the results
-directory, skip to [View the results](#view-the-results).
+If someone sent you a results directory, skip to [View the results](#view-the-results).
 
-## Build once
+## Get the image
 
-From the repository root, use a Docker installation with BuildKit and
-internet access. The tag below names a local build.
+Pull the tested [Docker Hub image](https://hub.docker.com/r/rdmolina/hlm-ng)
+once. Both simulations run offline. You can run them without checking
+out this repository or installing Python.
 
 ```bash
-image=rdmolina/ngiab-hlm:clear-creek-dev
-docker build --platform linux/amd64 -f docker/Dockerfile -t "$image" .
+image=rdmolina/hlm-ng:cb06904
+docker pull "$image"
 ```
 
-The [Dockerfile](Dockerfile) builds both Python packages, verifies the
-input archives, installs NOAA's forcing engine and compiles patched PET.
-The build finishes by running the checks below without network access.
-The tested image occupies about 3.64 GB, including 3.27 GB shared with NGIAB.
-The build cache requires additional space because the builder installs
-the full pinned NOAA environment before selecting the runtime files.
+This build includes both Python packages at `0.1.0.dev10` from
+[commit cb06904](https://github.com/rmolina/hlm-ng/commit/cb0690403576b883d472b7105791d97714864051).
+The `dev` tag can move as development continues. For an exact copy, use
+`rdmolina/hlm-ng@sha256:b54e5501d4ebfa7a2f1ccbd75e6fc573c7b0531b2e93e5a177a80447530535fa`.
+The [data notices](../examples/clear-creek/data/README.md#sources-and-changes)
+apply to both examples.
 
 ## Choose an example
 
@@ -151,6 +149,24 @@ includes the peak magnitudes and hours for Oxford and Coralville. Check
 `pet-mode.txt` for `patched`. The same directory contains the 169 rainfall
 fields in `rain.npy`, March temperatures in `temperature.npy`, divide and nexus CSV files in `ngen/`, and 168 hourly
 flows per reach in `troute/`.
+
+## Build once
+
+To build from source, run these commands from the repository root
+with BuildKit and internet access. Then [choose an example](#choose-an-example)
+using this local tag.
+
+```bash
+image=hlm-ng:local
+docker build --platform linux/amd64 -f docker/Dockerfile -t "$image" .
+```
+
+The [Dockerfile](Dockerfile) builds both Python packages, verifies the
+input archives, installs NOAA's forcing engine and compiles patched PET.
+It runs the [installation checks](#check-the-installation) offline.
+The tested image occupies about 3.64 GB, including 3.27 GB shared with NGIAB.
+The build cache requires additional space because the builder installs
+the full pinned NOAA environment before selecting the runtime files.
 
 ## Inside the image
 

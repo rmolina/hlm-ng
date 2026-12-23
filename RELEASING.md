@@ -44,10 +44,10 @@ Building `hlm-ng` from source requires a C++17 compiler.
    GitHub Actions. The workflow switches and test results do not control
    Zenodo. Review citation metadata and the archive contents in advance.
 4. For Docker Hub, create the GitHub environment `dockerhub` and give it
-   a secret named `DOCKERHUB_TOKEN` with push access for `rdmolina/ngiab-hlm`.
+   a secret named `DOCKERHUB_TOKEN` with push access for `rdmolina/hlm-ng`.
    Enable this job separately with the repository variable
    `DOCKERHUB_ENABLED=true`. It pushes only the tag matching the GitHub
-   release, for example `rdmolina/ngiab-hlm:v0.1.0`. It leaves `latest`
+   release, for example `rdmolina/hlm-ng:v0.1.0`. It leaves `latest` and `dev`
    untouched.
 5. Restrict publishing environments to release tags and review access to
    create tags and releases. Enable `RELEASE_ENABLED=true` in the repository's

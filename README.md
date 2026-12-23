@@ -10,7 +10,8 @@ water volume exported over the interval and the final state of every
 link. The [BMI adapter](packages/hlm-ng/src/hlm_ng/bmi.py) exposes a
 single network per NextGen divide.
 
-[Run either Clear Creek example with Docker](docker/README.md). The image
+[Run either Clear Creek example with Docker](docker/README.md) using the
+[published image](https://hub.docker.com/r/rdmolina/hlm-ng). The image
 includes the NOAA forcing engine, patched PET and seven days of data.
 Choose summer rainfall with Model 252 or spring snowmelt with Model 400.
 Both start from warmed states and save [offline hydrographs and a map launcher](examples/clear-creek/README.md#read-the-results).
