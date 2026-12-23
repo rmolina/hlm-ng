@@ -330,6 +330,31 @@ class BmiTests(unittest.TestCase):
         np.testing.assert_array_equal(b.get_value_ptr("topsoil"), np.zeros(2))
         b.set_value("topsoil", np.ones(2))
 
+    def test_initial_analysis_sets_storage_without_an_assimilation_flux(self) -> None:
+        self.config.update(
+            water_balance="strict", assimilation={"topsoil": "increment"}
+        )
+        for solver in ("numba", "scipy"):
+            with (
+                self.subTest(solver=solver),
+                patch.dict(os.environ, HLM_NG_SOLVER=solver),
+            ):
+                self.initialize()
+                b = self.bmi
+                b.set_value(RAIN, np.zeros(2))
+                b.set_value(PET, np.zeros(1))
+                b.set_value("topsoil", np.full(2, 0.02))
+                b.set_value("topsoil_increment", np.array([-0.01, 0.005]))
+                b.update()
+                report = b.water_balance
+                assert report is not None
+                # 10 mm and 25 mm on 20% and 80% of the modeled area.
+                self.assertAlmostEqual(report.mass_in_mm, 22)
+                self.assertEqual(report.assimilation_in_mm, 0)
+                self.assertEqual(report.assimilation_out_mm, 0)
+                self.assertAlmostEqual(report.cumulative_residual_mm, 0)
+                b.finalize()
+
     def test_optional_analysis_inputs_are_equivalent_and_apply_only_once(self) -> None:
         for solver in ("numba", "scipy"):
             with (
