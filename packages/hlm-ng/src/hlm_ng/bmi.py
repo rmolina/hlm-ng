@@ -1,6 +1,7 @@
 """BMI adapter for one local HLM network driven by NextGen."""
 
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass
 from math import isclose, isfinite
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any, Generic, Literal, TypeVar, get_type_hints
 import numpy as np
 from numpy.typing import NDArray
 
+from ._assimilation import AnalysisInput
 from ._bmi_config import Config
 from ._bmi_data import Array, BmiData, Variable, _copy, _indices
 from ._compiled import Native
@@ -49,6 +51,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._simulation: Hlm[P, S, F] | Native | None = None
         self._budget: _Budget | None = None
         self._advancing = False
+        self._analysis: dict[str, AnalysisInput] = {}
 
     @property
     def water_balance(self) -> WaterBalance | None:
@@ -156,6 +159,17 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         if RUNOFF in variables:
             raise ValueError(f"Reserved name: {RUNOFF}")
         variables[RUNOFF] = Variable(output, "m", 0)
+        # NextGen requires distinct published names for inputs and outputs.
+        # Ordinary realizations should never need a source for corrections.
+        analysis = {}
+        for key, mode in cfg.assimilation.items():
+            if key not in self._editable:
+                raise ValueError(f"Unknown assimilation state: {key}")
+            name = f"{key}_{mode}"
+            if name in variables:
+                raise ValueError(f"Duplicate BMI name: {name}")
+            analysis[name] = AnalysisInput(key, variables[key], mode)
+            variables[name] = analysis[name].variable
         sim = Hlm(
             model=self.model,
             network=self._network,
@@ -180,11 +194,13 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._publish(sim._budget)
         self._simulation = sim
         self._variables = variables
+        self._analysis = analysis
 
     def finalize(self) -> None:
         self._simulation = None
         self._budget = None
         self._variables.clear()
+        self._analysis.clear()
         self._array_inputs = {}
         self._array_outputs = ()
 
@@ -266,7 +282,9 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._active()
         if self._advancing:
             raise RuntimeError("Cannot write BMI values during integration")
-        if self._steps and name in self._editable:
+        if name in self._analysis:
+            self._analysis[name].write(src)
+        elif self._steps and name in self._editable:
             self._write_state(name, _copy(np.empty_like(self.get_value_ptr(name)), src))
         else:
             super().set_value(name, src)
@@ -275,7 +293,9 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._active()
         if self._advancing:
             raise RuntimeError("Cannot write BMI values during integration")
-        if self._steps and name in self._editable:
+        if name in self._analysis:
+            self._analysis[name].write(src, inds)
+        elif self._steps and name in self._editable:
             values = self.get_value_ptr(name).copy()
             if src.shape != inds.shape:
                 raise ValueError("Expected one value per index")
@@ -328,6 +348,20 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                     self.get_value_ptr(k) for k in (*self._state_keys, CHANNEL)
                 )
                 sim = native
+        if self._analysis:
+            changes = {}
+            for item in self._analysis.values():
+                if item.pending:
+                    proposed = item.proposed()
+                    if not np.array_equal(proposed, item.forecast):
+                        changes[item.name] = proposed
+            if changes:
+                # Accept the analysis and the integration together. Failed
+                # steps keep the forecast and pending inputs for a retry.
+                sim = copy(sim)
+                if isinstance(sim, Native):
+                    sim.inputs = sim.inputs.copy()
+                budget = self._replace(sim, budget, changes)
         if isinstance(sim, Native):
             pending = budget.next_interval() if budget is not None else None
             try:
@@ -356,6 +390,8 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                 self.get_value_ptr(key).flags.writeable = False
         self._simulation = sim
         self._steps += 1
+        for item in self._analysis.values():
+            item.pending = False
 
     def _update_records(self, sim: Hlm[P, S, F]) -> None:
         step = sim.advance(forcings=self._inputs(), duration=self._dt)
@@ -400,7 +436,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
 
     # bmipy 2.0.1 annotates a tuple of exactly one name even for multiple inputs.
     def get_input_var_names(self) -> tuple[str, ...]:  # type: ignore[override]
-        return tuple(self._names.values())
+        return (*self._names.values(), *self._analysis)
 
-    def get_output_var_names(self) -> tuple[str]:
-        return (RUNOFF,)
+    def get_output_var_names(self) -> tuple[str, ...]:  # type: ignore[override]
+        return (RUNOFF, *(item.name for item in self._analysis.values()))

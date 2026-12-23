@@ -141,6 +141,7 @@ class BalanceTests(unittest.TestCase):
                 ]
             ),
             initial_states=dict(water=0.1),
+            assimilation={"water": "increment"},
             water_balance="strict",
             timestep_s=1000.0,
         )
@@ -161,6 +162,7 @@ class BalanceTests(unittest.TestCase):
                 self.assertAlmostEqual(bmi.get_value_ptr("ngen::mass_out")[0], 0.03)
                 before = bmi.water_balance
                 store = bmi.get_value_ptr("water").copy()
+                bmi.set_value("water_increment", np.array([0.002]))
                 bmi.set_value("error", np.array([1e-8]))
                 with self.assertRaisesRegex(WaterBalanceError, "interval 2"):
                     bmi.update()
@@ -172,7 +174,12 @@ class BalanceTests(unittest.TestCase):
                 bmi.update()
                 self.assertAlmostEqual(leaked[0], 0.02)
                 self.assertAlmostEqual(bmi.get_value_ptr(RUNOFF)[0], 2e-5)
-                self.assertAlmostEqual(bmi.get_value_ptr("water")[0], 0.1 - 8e-5)
+                self.assertAlmostEqual(bmi.get_value_ptr("water")[0], 0.102 - 8e-5)
+                self.assertAlmostEqual(bmi.get_value_ptr("ngen::mass_in")[0], 102)
+                report = bmi.water_balance
+                assert report is not None
+                self.assertAlmostEqual(report.assimilation_in_mm, 2)
+                self.assertAlmostEqual(report.cumulative_residual_mm, 0)
 
     def test_actual_losses_and_storage(self) -> None:
         for solver in ("numba", "scipy"):

@@ -330,6 +330,132 @@ class BmiTests(unittest.TestCase):
         np.testing.assert_array_equal(b.get_value_ptr("topsoil"), np.zeros(2))
         b.set_value("topsoil", np.ones(2))
 
+    def test_optional_analysis_inputs_are_equivalent_and_apply_only_once(self) -> None:
+        for solver in ("numba", "scipy"):
+            with (
+                self.subTest(solver=solver),
+                patch.dict(os.environ, HLM_NG_SOLVER=solver),
+            ):
+                self.config.update(
+                    water_balance="strict", initial_states={"topsoil": 0.02}
+                )
+                results = []
+                for mode in ("analysis", "increment", "factor"):
+                    key = "topsoil_" + mode
+                    self.config["assimilation"] = {"topsoil": mode}
+                    self.initialize()
+                    b = self.bmi
+                    self.assertEqual(b.get_input_var_names(), (RAIN, PET, key))
+                    self.assertEqual(b.get_output_var_names(), (RUNOFF, "topsoil"))
+                    self.assertEqual(b.get_var_grid(key), 1)
+                    self.assertEqual(
+                        b.get_var_units(key), "1" if mode == "factor" else "m"
+                    )
+                    b.set_value(RAIN, np.zeros(2))
+                    b.set_value(PET, np.zeros(1))
+                    b.update()
+                    prior = b.get_value_ptr("topsoil").copy()
+                    before = b.water_balance
+                    values = {
+                        "analysis": prior * 2,
+                        "increment": prior,
+                        "factor": np.full(2, 2.0),
+                    }[mode]
+                    b.set_value(key, values)
+                    b.set_value(PET, np.array([-1.0]))
+                    with self.assertRaises(ValueError):
+                        b.update()
+                    self.assertEqual(b.water_balance, before)
+                    np.testing.assert_array_equal(b.get_value_ptr("topsoil"), prior)
+                    b.set_value(PET, np.zeros(1))
+                    b.update_until(14400)
+                    report = b.water_balance
+                    assert report is not None
+                    self.assertAlmostEqual(
+                        report.assimilation_in_mm,
+                        1000 * (0.2 * prior[0] + 0.8 * prior[1]),
+                    )
+                    self.assertAlmostEqual(report.cumulative_residual_mm, 0)
+                    np.testing.assert_array_equal(b.get_value_ptr(key), values)
+                    results.append(b.get_value_ptr("topsoil").copy())
+                    # First indexed correction of a new hour must leave the
+                    # unselected link alone even when the last one was dense.
+                    forecast = results[-1][0]
+                    new = {"analysis": 0.0, "increment": -forecast, "factor": 0.0}[mode]
+                    b.set_value_at_indices(key, np.array([0]), np.array([new]))
+                    b.update()
+                    report = b.water_balance
+                    assert report is not None
+                    self.assertAlmostEqual(report.assimilation_out_mm, forecast * 200)
+                    self.assertAlmostEqual(report.cumulative_residual_mm, 0)
+                    b.finalize()
+                np.testing.assert_array_equal(results[0], results[1])
+                np.testing.assert_array_equal(results[0], results[2])
+
+    def test_model400_analysis_precedes_frost_hook_and_is_atomic(self) -> None:
+        self.setup_model400()
+        self.config.update(
+            water_balance="strict",
+            assimilation={
+                "snow": "increment",
+                "frost_index": "analysis",
+                "channel_volume": "increment",
+            },
+        )
+        self.path.write_text(json.dumps(self.config))
+        for solver in ("numba", "scipy"):
+            with (
+                self.subTest(solver=solver),
+                patch.dict(os.environ, HLM_NG_SOLVER=solver),
+            ):
+                b = BmiHlm400()
+                b.initialize(str(self.path))
+                self.addCleanup(b.finalize)
+                b.set_value(RAIN, np.zeros(2))
+                b.set_value(PET, np.zeros(1))
+                b.set_value("temperature", np.full(2, -5.0))
+                b.update()
+                before = b.water_balance
+                b.set_value("snow_increment", np.array([0.01, 0.0]))
+                b.set_value("frost_index_analysis", np.array([57.0, 58.0]))
+                b.set_value("channel_volume_increment", np.array([0.0, 10.0]))
+                with self.assertRaises(ValueError):
+                    b.update()
+                self.assertEqual(b.water_balance, before)
+                np.testing.assert_array_equal(b.get_value_ptr("snow"), np.zeros(2))
+                b.set_value_at_indices(
+                    "frost_index_analysis", np.array([1]), np.array([30.0])
+                )
+                b.update()
+                self.assertEqual(b.get_value_ptr("frost_index")[0], 57)
+                self.assertGreater(b.get_value_ptr("frost_index")[1], 30)
+                self.assertAlmostEqual(b.get_value_ptr("ngen::mass_in")[0], 2.04)
+                report = b.water_balance
+                assert report is not None
+                self.assertAlmostEqual(report.assimilation_in_mm, 2.04)
+                self.assertAlmostEqual(report.cumulative_residual_mm, 0)
+
+    def test_analysis_with_balance_off_and_invalid_inputs(self) -> None:
+        self.config.update(
+            water_balance="off", assimilation={"pond": "increment", "topsoil": "factor"}
+        )
+        self.initialize()
+        b = self.bmi
+        b.set_value(RAIN, np.zeros(2))
+        b.set_value(PET, np.zeros(1))
+        b.update()
+        for invalid in (np.nan, -0.5, np.inf):
+            with self.assertRaises(ValueError):
+                b.set_value("topsoil_factor", np.array([1.0, invalid]))
+        b.set_value("pond_increment", np.array([0.0, -0.01]))
+        with self.assertRaises(ValueError):
+            b.update()
+        self.assertEqual(b.get_current_time(), 3600)
+        b.set_value("pond_increment", np.array([0.0, 0.01]))
+        b.update()
+        self.assertGreater(b.get_value_ptr(RUNOFF)[0], 0.0)
+        self.assertIsNone(b.water_balance)
+
     def test_array_access(self) -> None:
         self.initialize()
         b = self.bmi
@@ -479,6 +605,10 @@ class BmiTests(unittest.TestCase):
         original = self.config.copy()
         row = dict(id=7, states={})
         changes: list[dict[str, Any]] = [
+            {"assimilation": ["topsoil"]},
+            {"assimilation": {"topsoil": "unknown"}},
+            {"assimilation": {"v_h": "analysis"}},
+            {"assimilation": {RUNOFF: "increment"}},
             dict(initial_states=[row]),
             dict(initial_states=[row, row]),
             dict(initial_states={"pond": -1}),

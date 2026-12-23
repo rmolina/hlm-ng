@@ -11,6 +11,7 @@ from .model import Geometry
 from .network import Link, LinkId, Network
 
 S = TypeVar("S")
+AnalysisMode = Literal["analysis", "increment", "factor"]
 
 
 def _number(value: object, name: str) -> float:
@@ -66,6 +67,7 @@ class Config:
     water_balance: BalanceMode | None = None
     balance_tolerance_mm: float = 1e-6
     forcing_grids: dict[str, str] = field(default_factory=dict)
+    assimilation: dict[str, AnalysisMode] = field(default_factory=dict)
     parameters: dict[str, float] = field(default_factory=dict)
     routing: dict[str, float] = field(default_factory=dict)
     initial_memory: dict[str, float] = field(default_factory=dict)
@@ -98,6 +100,9 @@ class Config:
             for key, value in _object(group).items():
                 _number(value, key)
         _object(cfg.forcing_grids)
+        for name, mode in _object(cfg.assimilation).items():
+            if mode not in ("analysis", "increment", "factor"):
+                raise ValueError(f"Unknown assimilation mode for {name}: {mode!r}")
         return cfg
 
     def domain(self) -> tuple[Network, dict[str, list[float]]]:
