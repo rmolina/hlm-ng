@@ -186,7 +186,7 @@ class BmiTests(unittest.TestCase):
             self.assertEqual(
                 b.get_value_ptr("channel_volume")[1], step.channel_volumes[7]
             )
-        for key in ("v_h", "v_0", "pond", RUNOFF):
+        for key in ("v_h", "v_0", RUNOFF):
             with self.assertRaises(ValueError):
                 b.set_value(key, np.zeros_like(b.get_value_ptr(key)))
 
@@ -208,6 +208,127 @@ class BmiTests(unittest.TestCase):
         self.config.update(water_balance="strict", balance_tolerance_mm=1e-6)
         self.initialize()
         self.assertEqual(b.get_value_ptr("ngen::mass_in")[0], 0.0)
+
+    def test_boundary_writes_match_a_restart_on_both_solvers(self) -> None:
+        for adapter, field in ((BmiHlm252, "topsoil"), (BmiHlm400, "snow")):
+            if adapter is BmiHlm400:
+                self.setup_model400()
+            for solver in ("scipy", "numba"):
+                with (
+                    self.subTest(adapter=adapter, solver=solver),
+                    patch.dict(os.environ, HLM_NG_SOLVER=solver),
+                ):
+                    self.config["water_balance"] = "strict"
+                    self.path.write_text(json.dumps(self.config))
+                    b, restart, control = adapter(), adapter(), adapter()
+                    for model in (b, restart, control):
+                        model.initialize(str(self.path))
+                        self.addCleanup(model.finalize)
+                        model.set_value(RAIN, np.zeros(2))
+                        model.set_value(PET, np.zeros(1))
+                        if adapter is BmiHlm400:
+                            model.set_value("temperature", np.full(2, 4.0))
+                    # First advance from dry stores. The restart starts later
+                    # from the same corrected values, entered as initial data.
+                    b.update()
+                    control.update()
+                    ptr = b.get_value_ptr(field)
+                    stored = b.get_value_ptr("ngen::mass_stored")
+                    for model in (b, restart):
+                        model.set_value_at_indices(
+                            field, np.array([1]), np.array([0.01])
+                        )
+                        model.set_value("channel_volume", np.array([0.0, 10.0]))
+                    # 10 mm over 80% of the modeled area plus ten cubic metres.
+                    self.assertAlmostEqual(stored[0], 8.04)
+                    if adapter is BmiHlm400:
+                        for model in (b, restart):
+                            model.set_value("frost_index", np.array([20.0, 57.0]))
+                        self.assertAlmostEqual(stored[0], 8.04)
+                        with self.assertRaises(ValueError):
+                            b.set_value("frost_index", np.array([0.0, 58.0]))
+                    self.assertIs(ptr, b.get_value_ptr(field))
+                    self.assertFalse(ptr.flags.writeable)
+                    np.testing.assert_array_equal(ptr, [0.0, 0.01])
+                    self.assertEqual(b.get_current_time(), 3600)
+                    self.assertEqual(b.get_value_ptr(RUNOFF)[0], 0)
+                    self.assertAlmostEqual(b.get_value_ptr("ngen::mass_in")[0], 8.04)
+                    self.assertEqual(b.get_value_ptr("ngen::mass_leaked")[0], 0)
+                    b.update_until(14400)
+                    restart.update_until(10800)
+                    control.update_until(14400)
+                    fields = adapter.model.units()
+                    for key in (
+                        *fields["states"],
+                        *fields.get("memory", {}),
+                        "channel_volume",
+                        RUNOFF,
+                    ):
+                        np.testing.assert_array_equal(
+                            b.get_value_ptr(key), restart.get_value_ptr(key)
+                        )
+                    self.assertNotEqual(ptr[1], control.get_value_ptr(field)[1])
+                    report = b.water_balance
+                    assert report is not None
+                    self.assertAlmostEqual(report.assimilation_in_mm, 8.04)
+                    self.assertEqual(report.intervals, 4)
+                    self.assertAlmostEqual(report.cumulative_residual_mm, 0)
+                    self.assertEqual(report.violations, 0)
+
+    def test_boundary_edits_are_atomic_and_use_net_storage(self) -> None:
+        for solver in ("scipy", "numba"):
+            with (
+                self.subTest(solver=solver),
+                patch.dict(os.environ, HLM_NG_SOLVER=solver),
+            ):
+                self.initialize()
+                b = self.bmi
+                b.set_value(RAIN, np.zeros(2))
+                b.set_value(PET, np.zeros(1))
+                b.update()
+                b.set_value("topsoil", np.array([0.01, 0.0]))
+                b.update()
+                before = b.water_balance
+                assert before is not None
+                old = b.get_value_ptr("topsoil").copy()
+                for bad in (-1.0, np.inf, np.nan):
+                    with self.assertRaises(ValueError):
+                        b.set_value("topsoil", np.array([0.0, bad]))
+                with self.assertRaises(ValueError):
+                    b.set_value_at_indices("channel_volume", np.array([0]), np.ones(1))
+                with self.assertRaises(IndexError):
+                    b.set_value_at_indices("topsoil", np.array([2]), np.ones(1))
+                np.testing.assert_array_equal(b.get_value_ptr("topsoil"), old)
+                self.assertEqual(b.water_balance, before)
+                # Transfer 1 mm of domain water to a different hillslope.
+                b.set_value("topsoil", old - np.array([0.005, 0.0]))
+                self.assertAlmostEqual(
+                    b.get_value_ptr("ngen::mass_out")[0], before.mass_out_mm + 1
+                )
+                b.set_value("pond", np.array([0.0, 0.00125]))
+                report = b.water_balance
+                assert report is not None
+                self.assertAlmostEqual(report.assimilation_in_mm, 2)
+                self.assertAlmostEqual(report.assimilation_out_mm, 0)
+                self.assertAlmostEqual(report.mass_out_mm, before.mass_out_mm)
+                self.assertAlmostEqual(report.mass_stored_mm, before.mass_stored_mm)
+                b.update()
+                b.finalize()
+
+    def test_state_writes_are_rejected_during_update(self) -> None:
+        self.initialize()
+        b = self.bmi
+
+        def edit() -> None:
+            b.set_value("topsoil", np.ones(2))
+
+        with (
+            patch.object(b, "_initial_simulation", side_effect=edit),
+            self.assertRaisesRegex(RuntimeError, "during integration"),
+        ):
+            b.update()
+        np.testing.assert_array_equal(b.get_value_ptr("topsoil"), np.zeros(2))
+        b.set_value("topsoil", np.ones(2))
 
     def test_array_access(self) -> None:
         self.initialize()

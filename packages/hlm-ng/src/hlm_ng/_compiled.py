@@ -308,6 +308,31 @@ class Native:
                 sim.channel_volumes[k],
             )
 
+    def replace_storage(
+        self, fields: tuple[NDArray[np.float64], ...], budget: _Budget | None
+    ) -> _Budget | None:
+        """Replace the packed BMI state in solver order, leaving forcings intact."""
+        # As in load(), the last column holds volume, the others hold depths.
+        # An unsuccessful step can leave scratch rows dirty. Read the committed
+        # inputs as the forecast, never the most recent integration attempt.
+        current = self.inputs[:, : self.ns + 1]
+        proposed = np.column_stack(fields)[self.permutation]
+        if not np.isfinite(proposed).all() or np.any(proposed < 0):
+            raise ValueError("Expected finite nonnegative storage")
+        if np.any(proposed[self.links[:, 4] != 0, -1] != 0):
+            raise ValueError("Bypassed links cannot store channel water")
+
+        def volume(data: NDArray[np.float64]) -> float:
+            return fsum(
+                area * fsum(row[:-1]) + row[-1]
+                for area, row in zip(self.links[:, 0], data, strict=True)
+            )
+
+        if budget is not None:
+            budget = budget.corrected(volume(current), volume(proposed))
+        current[:] = proposed
+        return budget
+
     def series(
         self,
         sim: Any,

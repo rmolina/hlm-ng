@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ._bmi_config import Config
-from ._bmi_data import BmiData, Variable
+from ._bmi_data import Array, BmiData, Variable, _copy, _indices
 from ._compiled import Native
 from .balance import WaterBalance, _Budget
 from .model import _Formulation
@@ -48,6 +48,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         self._array_outputs: tuple[NDArray[np.float64], ...] = ()
         self._simulation: Hlm[P, S, F] | Native | None = None
         self._budget: _Budget | None = None
+        self._advancing = False
 
     @property
     def water_balance(self) -> WaterBalance | None:
@@ -143,6 +144,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                 key, unit, 1, [getattr(states[k], key) for k in self._network.links]
             )
         self._memory_keys = tuple(units.get("memory", {}))
+        self._editable = (*self._state_keys, CHANNEL, *self._memory_keys)
         for key, unit in units.get("memory", {}).items():
             register(
                 key, unit, 1, [getattr(memory[k], key) for k in self._network.links]
@@ -191,39 +193,96 @@ class BmiHlm(BmiData, Generic[P, S, F]):
             raise RuntimeError("Initialize the BMI before advancing")
         return self._simulation
 
+    def _records(
+        self, fields: Mapping[str, Array]
+    ) -> tuple[dict[LinkId, S], dict[LinkId, float], dict[LinkId, object] | None]:
+        states, volumes = {}, {}
+        memory: dict[LinkId, object] | None = None
+        if self._memory is not None:
+            memory = {}
+        for i, k in enumerate(self._network.links):
+            states[k] = self._states(
+                **{f: float(fields[f][i]) for f in self._state_keys}
+            )
+            volumes[k] = float(fields[CHANNEL][i])
+            if memory is not None and self._memory is not None:
+                memory[k] = self._memory(
+                    **{f: float(fields[f][i]) for f in self._memory_keys}
+                )
+        return states, volumes, memory
+
     def _initial_simulation(self) -> Hlm[P, S, F]:
         # NextGen applies model_params after initialize. Validate the complete
         # parameter set together, independent of the order of BMI writes.
-        def record(keys: tuple[str, ...], i: int) -> dict[str, float]:
-            return {key: float(self.get_value_ptr(key)[i]) for key in keys}
+        def record(keys: tuple[str, ...]) -> dict[str, float]:
+            return {key: float(self.get_value_ptr(key)[0]) for key in keys}
 
-        params = self._parameters(**record(self._land_keys, 0))
-        routing = PowerLawRouting(**record(self._routing_keys, 0))
-        states = {
-            k: self._states(**record(self._state_keys, i))
-            for i, k in enumerate(self._network.links)
-        }
-        volumes = {
-            k: float(self.get_value_ptr(CHANNEL)[i])
-            for i, k in enumerate(self._network.links)
-        }
-        memory = {}
-        if self._memory is not None:
-            memory = {
-                k: self._memory(**record(self._memory_keys, i))
-                for i, k in enumerate(self._network.links)
-            }
+        states, volumes, memory = self._records(
+            {key: self.get_value_ptr(key) for key in self._editable}
+        )
         return Hlm(
             model=self.model,
             network=self._network,
-            parameters=params,
+            parameters=self._parameters(**record(self._land_keys)),
             states=states,
-            routing=routing,
+            routing=PowerLawRouting(**record(self._routing_keys)),
             channel_volumes=volumes,
-            memory=memory or None,
+            memory=memory,
             water_balance=self._balance_mode,
             balance_tolerance_mm=self._tolerance,
         )
+
+    def _replace(
+        self,
+        sim: Hlm[P, S, F] | Native,
+        budget: _Budget | None,
+        changes: Mapping[str, Array],
+    ) -> _Budget | None:
+        fields = {key: self.get_value_ptr(key) for key in self._editable}
+        fields.update(changes)
+        if isinstance(sim, Native):
+            # Packed models have no interval memory. Match Native.load order.
+            return sim.replace_storage(tuple(fields.values()), budget)
+        states, volumes, memory = self._records(fields)
+        sim.replace_state(states=states, channel_volumes=volumes, memory=memory)
+        return sim._budget
+
+    def _write_state(self, name: str, values: Array) -> None:
+        if not np.isfinite(values).all():
+            raise ValueError(f"Nonfinite state: {name}")
+        budget = self._replace(self._active(), self._budget, {name: values})
+        # The solver accepted the replacement. Keep any retained BMI pointers
+        # live without exposing a writable alias to the state between advances.
+        dest = self.get_value_ptr(name)
+        dest.flags.writeable = True
+        try:
+            dest[:] = values
+        finally:
+            dest.flags.writeable = False
+        self._publish(budget)
+
+    def set_value(self, name: str, src: Array) -> None:
+        """Replace an absolute value. State changes take effect at the current time."""
+        self._active()
+        if self._advancing:
+            raise RuntimeError("Cannot write BMI values during integration")
+        if self._steps and name in self._editable:
+            self._write_state(name, _copy(np.empty_like(self.get_value_ptr(name)), src))
+        else:
+            super().set_value(name, src)
+
+    def set_value_at_indices(self, name: str, inds: Array, src: Array) -> None:
+        self._active()
+        if self._advancing:
+            raise RuntimeError("Cannot write BMI values during integration")
+        if self._steps and name in self._editable:
+            values = self.get_value_ptr(name).copy()
+            if src.shape != inds.shape:
+                raise ValueError("Expected one value per index")
+            values[_indices(inds, values.size)] = src
+            self._write_state(name, values)
+        else:
+            super().set_value_at_indices(name, inds, src)
 
     def _inputs(self) -> dict[LinkId, F]:
         rows: list[dict[str, float]] = [{} for _ in range(self._count)]
@@ -242,6 +301,15 @@ class BmiHlm(BmiData, Generic[P, S, F]):
         return {k: self._forcings(**row) for k, row in zip(self._network.links, rows)}
 
     def update(self) -> None:
+        if self._advancing:
+            raise RuntimeError("Already integrating")
+        self._advancing = True
+        try:
+            self._update()
+        finally:
+            self._advancing = False
+
+    def _update(self) -> None:
         sim = self._active()
         budget = self._budget
         if not self._steps:
