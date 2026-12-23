@@ -37,6 +37,7 @@ single-link example.
 | [docker](docker/README.md) | Self-contained NGIAB image for the Clear Creek example |
 | [tests](tests/) | Checks that run without NextGen or external study data |
 | [examples/confluence.py](examples/confluence.py) | Eight-hour Model 252 simulation with a storm on one tributary |
+| [examples/assimilation.py](examples/assimilation.py) | Correct one hillslope between BMI updates and track the water added and removed |
 | [examples/parallel.py](examples/parallel.py) | Standalone forcing series on two independent divides |
 | [examples/clear-creek](examples/clear-creek/README.md) | Two offline NGIAB cases with one shared network, live NOAA forcing and t-route |
 
@@ -366,8 +367,8 @@ directly through BMI. All four use grid 0 and mm over the modeled area.
 
 | BMI name | Quantity |
 | --- | --- |
-| `ngen::mass_in` | Initial storage plus cumulative external inputs |
-| `ngen::mass_out` | Cumulative outlet export, actual ET and prescribed withdrawals |
+| `ngen::mass_in` | Initial storage plus cumulative external inputs and water added by state corrections |
+| `ngen::mass_out` | Cumulative outlet export, actual ET, prescribed withdrawals and water removed by state corrections |
 | `ngen::mass_stored` | Current hillslope water, including snow, plus channel water. The frost index is excluded. |
 | `ngen::mass_leaked` | Cumulative physical leakage reported by the model |
 
@@ -430,9 +431,58 @@ Omitted stores in Models 252 and 400 start dry. The caller aligns the
 initial conditions with the first forcing interval.
 
 Before the first successful update, BMI clients can also set coefficients
-and initial stores by field name, including `channel_volume` in m³. These
-arrays remain readable after each update. The single advertised output is
-the divide runoff depth.
+and initial stores by field name, including `channel_volume` in m³. After
+that, coefficients are fixed. The default output is the divide runoff depth.
+
+### Correct a state between updates
+
+Use a source checkout for this feature. The `0.1.0.dev10` wheels predate it.
+Try the [standalone example](examples/assimilation.py) from the repository root.
+
+```sh
+uv run --locked --all-packages python examples/assimilation.py
+```
+
+Once `update()` returns, read the forecast and pass the **new state value**
+to `set_value` or `set_value_at_indices`. The change is visible immediately
+and supplies the next interval's initial state. The last runoff depth stays
+unchanged. Use the setters for hillslope stores, channel volume and interval
+memory such as the frost index. The state arrays are read-only after the
+first update. In standalone Python, `Hlm.replace_state` accepts complete
+records for selected links. State writes during integration raise an error.
+
+The balance uses the net change in stored water across the network at each
+model time. Moving water between stores cancels. Adding 10 mm on a hillslope
+covering 80% of the modeled area adds 8 mm to `ngen::mass_in`. A net removal
+increases `ngen::mass_out`. The Python snapshot tracks these contributions
+separately as `assimilation_in_mm` and `assimilation_out_mm`. Physical leakage
+and earlier integration errors stay unchanged. Edits at time zero set initial
+storage. The frost index carries no water.
+
+### Connect an analysis provider through BMI (experimental)
+
+When NextGen drives the model, opt in by adding an `assimilation` entry
+to the divide JSON. Each selected state becomes an extra BMI output.
+A separate provider reads the forecast and supplies a distinct input on
+the same grid. Choose one format per field.
+
+```json
+{"assimilation": {"topsoil": "increment", "pond": "analysis", "channel_volume": "factor"}}
+```
+
+| Provider output | How HLM obtains the new state | Send for no change |
+| --- | --- | --- |
+| `topsoil_increment` (m) | Add the signed increment | 0 |
+| `pond_analysis` (m) | Replace the depth | Current depth |
+| `channel_volume_factor` (dimensionless) | Multiply by a nonnegative factor | 1 |
+
+The provider computes the correction from observations. HLM applies each
+write once at the start of the next update, before the model's interval
+hook. If the step fails, the pending correction remains available for retry.
+NextGen supplies inputs every step, so the provider must send neutral values
+between observations. Storage must stay finite and nonnegative, with zero
+channel volume on bypassed links. Omit `assimilation` to keep the original
+BMI inputs and outputs.
 
 ### Bind another formulation
 
