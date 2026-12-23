@@ -261,7 +261,7 @@ class BmiHlm(BmiData, Generic[P, S, F]):
                 )
                 sim = native
         if isinstance(sim, Native):
-            pending = _Budget.from_buffer_copy(budget) if budget is not None else None
+            pending = budget.next_interval() if budget is not None else None
             try:
                 volume = sim.update_arrays(
                     self._array_inputs,

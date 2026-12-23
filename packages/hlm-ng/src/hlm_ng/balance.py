@@ -33,6 +33,8 @@ class WaterBalance(NamedTuple):
     worst_residual_mm: float
     worst_interval: int
     violations: int
+    assimilation_in_mm: float = 0.0
+    assimilation_out_mm: float = 0.0
 
     @property
     def cumulative_residual_mm(self) -> float:
@@ -62,8 +64,8 @@ def _exchanges(record: type) -> tuple[tuple[str, int], ...]:
     return tuple(pairs)
 
 
-class _Budget(ct.Structure):
-    """Per-simulation totals, also used inside native blocks (see _rk45.cpp)."""
+class _NativeBudget(ct.Structure):
+    """Prefix shared with Budget in _rk45.cpp."""
 
     stored: float
     worst: float
@@ -83,6 +85,39 @@ class _Budget(ct.Structure):
         ("strict", ct.c_int),
     ]
 
+
+class _Budget(_NativeBudget):
+    """The solver sees only the prefix. Corrections happen between calls."""
+
+    _fields_ = [("added", ct.c_double), ("removed", ct.c_double)]
+    _forecast: tuple["_Budget", float] | None = None
+
+    def next_interval(self) -> "_Budget":
+        # Copy all numerical totals, leaving the Python-only forecast behind.
+        # A failed advance discards this copy and keeps the current boundary.
+        return _Budget.from_buffer_copy(self)
+
+    def corrected(self, before_m3: float, after_m3: float) -> "_Budget":
+        """Measure the net storage edit independently of any solver residual."""
+        # BMI may replace several fields at the same model time. Always
+        # compare to the original forecast, so transfers cancel and repeated
+        # writes cannot inflate the cumulative additions and withdrawals.
+        base, original = self._forecast or (self, before_m3)
+        trial = base.next_interval()
+        if base.count == 0:
+            trial.incoming = trial.stored = after_m3 * self.scale
+        else:
+            trial._forecast = (base, original)
+            change = (after_m3 - original) * self.scale
+            trial.stored += change
+            trial.incoming += max(change, 0.0)
+            trial.outgoing += max(-change, 0.0)
+            trial.added += max(change, 0.0)
+            trial.removed += max(-change, 0.0)
+        if not all(map(isfinite, (trial.stored, trial.incoming, trial.outgoing))):
+            raise ValueError("Nonfinite water balance after state replacement")
+        return trial
+
     def snapshot(self) -> WaterBalance:
         return WaterBalance(
             self.incoming,
@@ -94,6 +129,8 @@ class _Budget(ct.Structure):
             self.worst,
             self.peak,
             self.failed,
+            self.added,
+            self.removed,
         )
 
     def error(self) -> WaterBalanceError:

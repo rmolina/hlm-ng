@@ -13,10 +13,10 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ._series import columns
-from .balance import BalanceMode, WaterBalance, _Budget, _exchanges, _start
 from ._solver import LinkResult, solve_link
+from .balance import BalanceMode, WaterBalance, _exchanges, _start
 from .model import IntervalModel, _Formulation
-from .network import LinkId, Network
+from .network import LinkId, Network, _check_id
 from .routing import PowerLawRouting, Routing
 from .units import Area, Depth, Discharge, Duration, Volume, _field_names
 
@@ -100,6 +100,7 @@ class Hlm(Generic[P, S, F]):
             )
         self._memory: Mapping[LinkId, object] = MappingProxyType(initial_memory)
         self._forcing_type: type[F] = hints["forcings"]
+        self._state_type: type[S] = hints["states"]
         self._names = _field_names(hints["states"])
         self._parameters = _by_link(network, parameters, hints["params"], "parameters")
         initial = _by_link(network, states, hints["states"], "states")
@@ -110,17 +111,12 @@ class Hlm(Generic[P, S, F]):
         )
         if volumes.keys() != network.links.keys():
             raise ValueError("Channel volumes must have exactly the network link IDs")
-        for key, link in network.links.items():
-            depths = (getattr(initial[key], name) for name in self._names)
-            if any(not isfinite(d) or d < 0 for d in depths):
-                raise ValueError(f"Invalid initial hillslope storage on link {key!r}")
-            v = volumes[key]
-            if not isfinite(v) or v < 0 or (link.bypass and v != 0):
-                raise ValueError(f"Invalid initial channel volume on link {key!r}")
+        self._validate_storage(initial, volumes)
 
         self._states: Mapping[LinkId, S] = MappingProxyType(initial)
         self._volumes: Mapping[LinkId, Volume] = MappingProxyType(volumes)
         self._time = 0.0
+        self._advancing = False
         self._tags = _exchanges(hints["forcings"]) if water_balance != "off" else ()
         self._budget = _start(
             water_balance,
@@ -216,7 +212,7 @@ class Hlm(Generic[P, S, F]):
                 )
             depth = fsum(getattr(step.states[key], n) for n in self._names)
             stored.append(area * depth + step.channel_volumes[key])
-        trial = _Budget.from_buffer_copy(self._budget)
+        trial = self._budget.next_interval()
         trial.record(
             fsum(incoming),
             fsum(outgoing) + step.evaporation_m3 + step.export_m3,
@@ -228,12 +224,77 @@ class Hlm(Generic[P, S, F]):
     @property
     def storage_m3(self) -> Volume:
         """Water in hillslope stores and channels across the domain."""
+        return self._storage(self._states, self._volumes)
+
+    def _storage(
+        self, states: Mapping[LinkId, S], volumes: Mapping[LinkId, Volume]
+    ) -> Volume:
         return fsum(
-            link.geometry.area_m2
-            * fsum(getattr(self._states[k], n) for n in self._names)
-            + self._volumes[k]
+            link.geometry.area_m2 * fsum(getattr(states[k], n) for n in self._names)
+            + volumes[k]
             for k, link in self._network.links.items()
         )
+
+    def _validate_storage(
+        self, states: Mapping[LinkId, S], volumes: Mapping[LinkId, Volume]
+    ) -> None:
+        for key, link in self._network.links.items():
+            depths = (getattr(states[key], name) for name in self._names)
+            if any(not isfinite(d) or d < 0 for d in depths):
+                raise ValueError(f"Invalid hillslope storage on link {key!r}")
+            v = volumes[key]
+            if not isfinite(v) or v < 0 or (link.bypass and v != 0):
+                raise ValueError(f"Invalid channel volume on link {key!r}")
+
+    def replace_state(
+        self,
+        *,
+        states: Mapping[LinkId, S] | None = None,
+        channel_volumes: Mapping[LinkId, Volume] | None = None,
+        memory: Mapping[LinkId, object] | None = None,
+    ) -> None:
+        """Replace complete records for selected links at the current boundary.
+
+        Calls before the first advance set initial conditions. Subsequent
+        changes at the same time count as one net adjustment to storage.
+        """
+        if self._advancing:
+            raise RuntimeError("Cannot replace state during integration")
+        if memory is not None and self._memory_type is None:
+            raise ValueError("This model has no interval memory")
+        for changes in (states, channel_volumes, memory):
+            if changes is not None:
+                for key in changes:
+                    _check_id(key)
+        land = _by_link(
+            self._network,
+            {**self._states, **(states or {})},
+            self._state_type,
+            "states",
+        )
+        volumes = {**self._volumes, **(channel_volumes or {})}
+        if volumes.keys() != self._network.links.keys():
+            raise ValueError("Unknown channel ID")
+        self._validate_storage(land, volumes)
+        updated_memory = self._memory
+        if memory is not None and self._memory_type is not None:
+            updated_memory = MappingProxyType(
+                _by_link(
+                    self._network,
+                    {**self._memory, **memory},
+                    self._memory_type,
+                    "memory",
+                )
+            )
+        # Validate everything before publishing. Previous StepResult records
+        # remain valid. Both solvers load the new records on the next advance.
+        if self._budget is not None:
+            self._budget = self._budget.corrected(
+                self.storage_m3, self._storage(land, volumes)
+            )
+        self._states = MappingProxyType(land)
+        self._volumes = MappingProxyType(volumes)
+        self._memory = updated_memory
 
     def advance_many(
         self, *, forcings: Mapping[str, ArrayLike], duration: Duration
@@ -244,6 +305,17 @@ class Hlm(Generic[P, S, F]):
         (time, link) in network input order. Duration is seconds per row.
         Commit only after the entire series succeeds.
         """
+        if self._advancing:
+            raise RuntimeError("Already integrating")
+        self._advancing = True
+        try:
+            return self._advance_many(forcings, duration)
+        finally:
+            self._advancing = False
+
+    def _advance_many(
+        self, forcings: Mapping[str, ArrayLike], duration: Duration
+    ) -> NDArray[np.float64]:
         data = columns(self._forcing_type, forcings, len(self._network.links))
         exports = np.empty(len(next(iter(data.values()))))
         if self._native is not None and self._native.validate_arrays is not None:
@@ -254,11 +326,7 @@ class Hlm(Generic[P, S, F]):
                 if not isfinite(end + duration) or end + duration <= end:
                     raise ValueError("Expected a finite positive time increment")
                 end += duration
-            budget = (
-                _Budget.from_buffer_copy(self._budget)
-                if self._budget is not None
-                else None
-            )
+            budget = self._budget.next_interval() if self._budget is not None else None
             final: StepResult[S] = self._native.series(
                 self, data, duration, end, exports, budget
             )
@@ -282,7 +350,7 @@ class Hlm(Generic[P, S, F]):
                         value = values[t] if values.ndim == 1 else values[t, i]
                         row[name] = bool(value) if hints[name] is bool else float(value)
                     inputs[key] = self._forcing_type(**row)
-                exports[t] = trial.advance(forcings=inputs, duration=duration).export_m3
+                exports[t] = trial._advance(inputs, duration).export_m3
             self._states, self._volumes = trial.states, trial.channel_volumes
             self._memory, self._time = trial.memory, trial.time_s
             self._budget = trial._budget
@@ -292,6 +360,17 @@ class Hlm(Generic[P, S, F]):
         self, *, forcings: F | Mapping[LinkId, F], duration: Duration
     ) -> StepResult[S]:
         """Hold forcings constant for duration seconds and commit on success."""
+        if self._advancing:
+            raise RuntimeError("Already integrating")
+        self._advancing = True
+        try:
+            return self._advance(forcings, duration)
+        finally:
+            self._advancing = False
+
+    def _advance(
+        self, forcings: F | Mapping[LinkId, F], duration: Duration
+    ) -> StepResult[S]:
         end = self._time + duration
         if not isfinite(end) or end <= self._time:
             raise ValueError("Duration must advance time by a finite positive interval")

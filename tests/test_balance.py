@@ -76,6 +76,59 @@ class BmiBucket(BmiHlm[Params, Store, Forcings]):
 
 
 class BalanceTests(unittest.TestCase):
+    def test_replacement_is_one_net_correction_per_boundary(self) -> None:
+        series = {"rain": [0.0, 0.0], "pumping": [0.0, 0.0], "error": [0.0, 0.0]}
+        for solver in ("numba", "scipy"):
+            with (
+                self.subTest(solver=solver),
+                patch.dict(os.environ, HLM_NG_SOLVER=solver),
+            ):
+                sim = make("strict")
+                sim.replace_state(states={1: Store(0.12)})
+                first = sim.advance(forcings=Forcings(0, 0, 0), duration=1000)
+                before = sim.water_balance
+                assert before is not None
+                self.assertEqual(before.mass_in_mm, 120)
+                self.assertEqual(before.assimilation_in_mm, 0)
+                old = first.states[1].water
+                sim.replace_state(states={1: Store(old - 0.004)})
+                sim.replace_state(states={1: Store(old + 0.002)})
+                self.assertEqual(first.states[1].water, old)
+                self.assertEqual(sim.time_s, 1000)
+                corrected = sim.water_balance
+                assert corrected is not None
+                self.assertAlmostEqual(corrected.assimilation_in_mm, 2)
+                self.assertEqual(corrected.assimilation_out_mm, 0)
+                self.assertAlmostEqual(corrected.mass_in_mm, 122)
+                self.assertEqual(corrected.residual_mm, before.residual_mm)
+                self.assertEqual(corrected.intervals, 1)
+                with self.assertRaises(WaterBalanceError):
+                    sim.advance_many(
+                        forcings=dict(series, error=[0.0, 1e-8]), duration=1000
+                    )
+                self.assertEqual(sim.water_balance, corrected)
+                sim.advance_many(forcings=series, duration=1000)
+                sim.replace_state(states={1: Store(sim.states[1].water - 0.005)})
+                final = sim.water_balance
+                assert final is not None
+                self.assertAlmostEqual(final.assimilation_in_mm, 2)
+                self.assertAlmostEqual(final.assimilation_out_mm, 5)
+                self.assertAlmostEqual(final.mass_out_mm, 5.09)
+                self.assertAlmostEqual(final.mass_leaked_mm, 0.03)
+                self.assertAlmostEqual(final.mass_stored_mm, 116.88)
+                self.assertAlmostEqual(final.cumulative_residual_mm, 0)
+                self.assertEqual(final.intervals, 3)
+
+    def test_adjustments_cannot_hide_an_existing_error(self) -> None:
+        sim = make("summary")
+        sim.advance(forcings=Forcings(0.0, 0.0, 1e-8), duration=1000)
+        sim.replace_state(states={1: Store(0.2)})
+        report = sim.water_balance
+        assert report is not None
+        self.assertAlmostEqual(report.cumulative_residual_mm, -0.01)
+        self.assertAlmostEqual(report.residual_mm, -0.01)
+        self.assertEqual(report.violations, 1)
+
     def test_bmi_leakage_and_retry_after_strict_failure(self) -> None:
         config = dict(
             divide_id="cat-1",

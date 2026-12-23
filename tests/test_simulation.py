@@ -36,6 +36,57 @@ def confluence(bypass: bool = False) -> Network:
 
 
 class HlmTests(unittest.TestCase):
+    def test_replace_state_validates_all_edits_before_commit(self) -> None:
+        sim = Hlm(
+            model=Model252,
+            network=confluence(bypass=True),
+            parameters=Parameters(),
+            states=States(),
+        )
+        step = sim.advance(forcings=STORM, duration=900)
+        before = sim.water_balance
+        bad_volumes: list[dict[LinkId, float]] = [
+            {3: 1.0},
+            {1: nan},
+            {2: -1.0},
+            {77: 0.0},
+        ]
+        for invalid in bad_volumes:
+            with self.assertRaises(ValueError):
+                sim.replace_state(states={1: States()}, channel_volumes=invalid)
+        with self.assertRaises(ValueError):
+            sim.replace_state(states={1: States(pond=-1)})
+        with self.assertRaises(ValueError):
+            sim.replace_state(memory={1: object()})
+        self.assertEqual(sim.states, step.states)
+        self.assertEqual(sim.channel_volumes, step.channel_volumes)
+        self.assertEqual(sim.water_balance, before)
+        sim.replace_state(states={1: States(pond=0.003)}, channel_volumes={2: 15.0})
+        self.assertEqual(sim.states[1].pond, 0.003)
+        self.assertEqual(sim.channel_volumes[2], 15)
+        self.assertEqual(sim.states[2], step.states[2])
+        self.assertEqual(sim.time_s, step.time_s)
+
+    def test_replace_state_inside_an_advance_is_rejected(self) -> None:
+        sim = Hlm(
+            model=Model252,
+            network=confluence(),
+            parameters=Parameters(),
+            states=States(),
+        )
+
+        def edit(*args: object) -> None:
+            sim.replace_state(states={1: States(pond=0.01)})
+
+        with (
+            patch.object(sim, "_advance", side_effect=edit),
+            self.assertRaisesRegex(RuntimeError, "during integration"),
+        ):
+            sim.advance(forcings=DRY, duration=900)
+        self.assertEqual(sim.storage_m3, 0)
+        sim.replace_state(states={1: States(pond=0.01)})
+        self.assertEqual(sim.states[1].pond, 0.01)
+
     def test_compiled_and_reference_confluence(self) -> None:
         for bypass in (False, True):
             network = confluence(bypass)
