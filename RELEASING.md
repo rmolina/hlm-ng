@@ -58,6 +58,7 @@ Building `hlm-ng` from source requires a C++17 compiler.
 1. Set the same stable version (for example `0.1.0`) in both package
    `pyproject.toml` files and `CITATION.cff`. Set the `hlm-ng` dependency
    in `hlm-models` to the supported range, for example `hlm-ng>=0.1.0,<0.2`.
+   Update the release status and installation command in the README.
    Run `uv lock` and commit the lockfile with the version changes.
 2. Wait for a green CI run on that commit. Build and check the
    [Docker image](docker/README.md) locally if releasing it.

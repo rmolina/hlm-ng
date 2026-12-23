@@ -1,5 +1,8 @@
 # HLM for NextGen
 
+**Development release.** We welcome [feedback and bug reports](https://github.com/rmolina/hlm-ng/issues)
+on the hillslope interface, routing and integration with NextGen.
+
 This Python 3.11 workspace separates the reusable software from the Clear
 Creek research runs. A simulation advances Model 252 or Model 400 on a
 single-outlet network to an externally requested time. It returns the
@@ -11,6 +14,19 @@ single network per NextGen divide.
 includes the NOAA forcing engine, patched PET and seven days of data.
 Choose summer rainfall with Model 252 or spring snowmelt with Model 400.
 Both start from warmed states and save [offline hydrographs and a map launcher](examples/clear-creek/README.md#read-the-results).
+
+To try both models in a Python 3.11 environment, install
+[hlm-models](https://pypi.org/project/hlm-models/). It also installs the
+[hlm-ng framework](https://pypi.org/project/hlm-ng/). The Clear Creek
+input files and NextGen runtime are separate from the Python packages.
+
+```sh
+python -m pip install "hlm-models==0.1.0.dev10"
+```
+
+The compiled wheel targets Linux x86-64. Building from source requires
+a C++17 compiler. See [Run a simulation](#run-a-simulation) for a
+single-link example.
 
 | Path | Purpose |
 | --- | --- |
