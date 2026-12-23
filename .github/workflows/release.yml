@@ -1,12 +1,6 @@
-name: Publish Python distributions
+name: Publish a stable release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Confirm the development version to publish on PyPI
-        required: true
-        type: string
   release:
     types: [published]
 
@@ -17,18 +11,12 @@ jobs:
   verify:
     if: >-
       github.repository == 'rmolina/hlm-ng' &&
-      ((github.event_name == 'release' &&
-        !github.event.repository.private &&
-        !github.event.release.prerelease &&
-        vars.RELEASE_ENABLED == 'true') ||
-       (github.event_name == 'workflow_dispatch' &&
-        github.event.repository.private &&
-        github.ref == 'refs/heads/main' &&
-        github.actor == 'rmolina' &&
-        inputs.version == '0.1.0.dev10'))
+      !github.event.repository.private &&
+      !github.event.release.prerelease &&
+      vars.RELEASE_ENABLED == 'true'
     uses: ./.github/workflows/ci.yml
 
-  # Each pending project has a distinct GitHub environment on PyPI.
+  # PyPI authorizes each package through its own GitHub environment.
   pypi:
     name: Publish hlm-ng
     needs: verify
@@ -61,7 +49,7 @@ jobs:
 
   docker:
     needs: verify
-    if: github.event_name == 'release' && vars.DOCKERHUB_ENABLED == 'true'
+    if: vars.DOCKERHUB_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: dockerhub
